@@ -9,6 +9,9 @@
 """
 
 import os
+import sys
+import html
+import uuid
 import ctypes
 import shutil
 import subprocess
@@ -16,12 +19,18 @@ import threading
 import time
 import math
 import socket
+import traceback
+from pathlib import Path
 from datetime import datetime, timedelta
 import platform
-import winreg
 import tempfile
 import hashlib
 from concurrent.futures import ThreadPoolExecutor
+
+if sys.platform != "win32":
+    raise SystemExit("Shorekeeper Asset Control requer Windows 10 ou Windows 11.")
+
+import winreg
 
 import tkinter as tk
 from tkinter import messagebox, filedialog
@@ -33,9 +42,47 @@ import psutil
 ctk.set_appearance_mode("Dark")
 ctk.set_default_color_theme("dark-blue")
 
-SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-SHOREKEEPER_IMG = os.path.join(SCRIPT_DIR, "Shorekeeper.png")
-SHOREKEEPER_PS1 = os.path.join(SCRIPT_DIR, "Shorekeeper.ps1")
+
+def get_app_dir():
+    """Retorna o diretório base do aplicativo (compatível com script Python e executável PyInstaller)."""
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+def resource_path(filename):
+    """Resolve caminhos de recursos tanto em execução normal quanto empacotada via PyInstaller."""
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            bundled = os.path.join(meipass, filename)
+            if os.path.exists(bundled):
+                return bundled
+    return os.path.join(get_app_dir(), filename)
+
+
+SCRIPT_DIR = get_app_dir()
+SHOREKEEPER_IMG = resource_path("Shorekeeper.png")
+SHOREKEEPER_ICO = resource_path("Shorekeeper.ico")
+SHOREKEEPER_PS1 = resource_path("Shorekeeper.ps1")
+SYSTEM_DRIVE = os.environ.get("SystemDrive", "C:").rstrip("\\/") or "C:"
+
+
+def apply_window_icon(window):
+    """Aplica o ícone Shorekeeper na janela e barra de tarefas (com reforço pós-init do CTk)."""
+    if not os.path.isfile(SHOREKEEPER_ICO):
+        return
+    def _set():
+        try:
+            if window.winfo_exists():
+                window.iconbitmap(SHOREKEEPER_ICO)
+        except Exception:
+            pass
+    _set()
+    try:
+        window.after(220, _set)
+    except Exception:
+        pass
 
 # Paleta Shorekeeper Sci-Fi
 CLR_BG_DARK = "#090B10"
@@ -58,6 +105,44 @@ CLR_DANGER = "#F87171"
 
 NO_WINDOW_FLAGS = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
 
+
+def get_console_encoding():
+    """Detecta a codificação correta de saída de console para o locale do Windows atual."""
+    if os.name == 'nt':
+        try:
+            cp = ctypes.windll.kernel32.GetConsoleOutputCP()
+            if cp == 65001:
+                return "utf-8"
+            if cp and cp > 0:
+                return f"cp{cp}"
+        except Exception:
+            pass
+        return "oem"
+    return "utf-8"
+
+
+def run_powershell(ps_script, timeout=6):
+    """Executa um trecho PowerShell silenciosamente em UTF-8, imune à ExecutionPolicy."""
+    full_cmd = f"[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; {ps_script}"
+    ps_exe = shutil.which("powershell.exe") or shutil.which("powershell") or shutil.which("pwsh")
+    if not ps_exe:
+        return ""
+    try:
+        res = subprocess.run(
+            [ps_exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", full_cmd],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            creationflags=NO_WINDOW_FLAGS
+        )
+        return (res.stdout or "").strip()
+    except Exception:
+        return ""
+
+
 def silent_run(cmd, timeout=None):
     """Executa comando de forma totalmente oculta sem abrir janelas de console."""
     try:
@@ -67,11 +152,14 @@ def silent_run(cmd, timeout=None):
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            encoding=get_console_encoding(),
+            errors="replace",
             timeout=timeout,
             creationflags=NO_WINDOW_FLAGS
         )
     except Exception:
         return None
+
 
 def silent_check_output(cmd, timeout=None):
     """Executa comando e retorna output de texto de forma totalmente oculta."""
@@ -80,6 +168,8 @@ def silent_check_output(cmd, timeout=None):
             cmd,
             shell=True,
             text=True,
+            encoding=get_console_encoding(),
+            errors="replace",
             stderr=subprocess.DEVNULL,
             timeout=timeout,
             creationflags=NO_WINDOW_FLAGS
@@ -87,14 +177,18 @@ def silent_check_output(cmd, timeout=None):
     except Exception:
         return ""
 
+
 def center_window_on_screen(window, width, height):
-    """Centraliza uma janela na tela de forma precisa e adaptável ao monitor."""
+    """Centraliza uma janela na tela adaptando-se automaticamente a resoluções menores e DPI."""
     window.update_idletasks()
     sw = window.winfo_screenwidth()
     sh = window.winfo_screenheight()
-    x = max(10, (sw - width) // 2)
-    y = max(10, (sh - height) // 2)
-    window.geometry(f"{width}x{height}+{x}+{y}")
+    fit_w = min(width, max(640, int(sw * 0.94)))
+    fit_h = min(height, max(480, int(sh * 0.88)))
+    x = max(10, (sw - fit_w) // 2)
+    y = max(10, (sh - fit_h) // 2)
+    window.geometry(f"{fit_w}x{fit_h}+{x}+{y}")
+
 
 def is_admin():
     """Verifica se o processo atual possui privilégios de Administrador."""
@@ -103,34 +197,45 @@ def is_admin():
     except Exception:
         return False
 
+
 def run_cmd_async(cmd, on_line=None, on_done=None, as_admin=False):
     """Executa um comando assincronamente com streaming de saída para callback."""
     def _worker():
         try:
             if as_admin and not is_admin():
-                # Gera script temporário para elevar UAC
-                bat_path = os.path.join(os.environ.get("TEMP", "C:\\Temp"), f"sk_elevated_{int(time.time())}.bat")
+                # Gera script temporário único para elevar UAC e auto-remover após execução
+                bat_path = os.path.join(tempfile.gettempdir(), f"sk_elevated_{uuid.uuid4().hex[:8]}.bat")
                 with open(bat_path, "w", encoding="utf-8") as f:
-                    f.write("@echo off\nchcp 65001 >nul\n")
-                    f.write(f"{cmd}\n")
-                    f.write("echo.\necho [Shorekeeper] Operação finalizada.\npause\n")
-                ctypes.windll.shell32.ShellExecuteW(None, "runas", bat_path, None, None, 1)
+                    f.write("@echo off\r\nchcp 65001 >nul\r\n")
+                    f.write(f"{cmd}\r\n")
+                    f.write("echo.\r\necho [Shorekeeper] Operacao finalizada.\r\npause\r\n")
+                    f.write("del \"%~f0\" >nul 2>&1\r\n")
+                ret = ctypes.windll.shell32.ShellExecuteW(None, "runas", bat_path, None, None, 1)
+                if ret <= 32:
+                    try:
+                        os.remove(bat_path)
+                    except Exception:
+                        pass
+                    if on_line:
+                        on_line("[SISTEMA] Elevação UAC cancelada pelo usuário ou bloqueada pela política local.")
+                    if on_done:
+                        on_done(-1)
+                    return
                 if on_line:
                     on_line("[SISTEMA] Comando enviado para execução com elevação de Administrador (janela externa).")
                 if on_done:
                     on_done(0)
                 return
 
-            creationflags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
             proc = subprocess.Popen(
                 cmd,
                 shell=True,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
-                encoding="cp1252",
+                encoding=get_console_encoding(),
                 errors="replace",
-                creationflags=creationflags
+                creationflags=NO_WINDOW_FLAGS
             )
 
             for line in proc.stdout:
@@ -149,6 +254,62 @@ def run_cmd_async(cmd, on_line=None, on_done=None, as_admin=False):
     thread = threading.Thread(target=_worker, daemon=True)
     thread.start()
     return thread
+
+
+def sanitize_server_name(server):
+    """Normaliza nome ou IP de servidor removendo barras invertidas iniciais e espaços."""
+    if not server:
+        return ""
+    return server.strip().lstrip("\\/").strip()
+
+
+def build_shutdown_command(action_str, target_dt, server="", reason="", force=True):
+    """
+    Constrói comando Windows `shutdown` compatível com Python 3.10+ e valida limites de tempo.
+    Retorna (cmd, diff_sec, status_text, status_color).
+    """
+    clean_server = sanitize_server_name(server)
+    server_arg = f" /m \\\\{clean_server}" if clean_server else ""
+    clean_reason = (reason or "").strip().replace('"', "'")[:512]
+    reason_arg = f' /c "{clean_reason}"' if clean_reason else ""
+    force_arg = " /f" if force else ""
+
+    if "Cancelar" in action_str:
+        return (
+            f"shutdown /a{server_arg}",
+            0,
+            "Comando de cancelamento selecionado",
+            CLR_TEXT_MUTED,
+        )
+
+    now = datetime.now()
+    diff_sec = int((target_dt - now).total_seconds())
+    flag = "/r" if "Reiniciar" in action_str else "/s"
+    max_shutdown_sec = 315360000  # Limite oficial do comando shutdown.exe (10 anos)
+
+    if diff_sec < 0:
+        status_text = "Data no passado! Ajustando para 0s"
+        status_color = CLR_DANGER
+        diff_sec = 0
+    elif diff_sec > max_shutdown_sec:
+        diff_sec = max_shutdown_sec
+        status_text = f"Limitado ao máximo do Windows ({max_shutdown_sec}s)"
+        status_color = CLR_WARNING
+    else:
+        hrs = diff_sec // 3600
+        mins = (diff_sec % 3600) // 60
+        secs = diff_sec % 60
+        status_text = f"Faltam {hrs}h {mins}m {secs}s  (Total: {diff_sec} segundos)"
+        status_color = CLR_SUCCESS
+
+    cmd = f"shutdown {flag}{force_arg}{server_arg} /t {diff_sec}{reason_arg}"
+    return cmd, diff_sec, status_text, status_color
+
+
+def build_shutdown_abort_command(server=""):
+    """Constrói comando `shutdown /a` compatível com Python 3.10+."""
+    clean_server = sanitize_server_name(server)
+    return f"shutdown /a /m \\\\{clean_server}" if clean_server else "shutdown /a"
 
 def format_bytes(bytes_val):
     """Converte bytes para representação legível (B, KB, MB, GB, TB)."""
@@ -177,36 +338,55 @@ class AssetCollector:
         except Exception:
             return default
 
+    INVALID_SERIALS = {
+        "", "none", "n/a", "0", "default", "default string", "sku",
+        "to be filled by o.e.m.", "system serial number", "system version",
+        "chassis serial number", "not specified", "o.e.m.", "invalid",
+        "00000000", "123456789"
+    }
+
+    @classmethod
+    def _is_valid_serial(cls, value):
+        if not value:
+            return False
+        cleaned = str(value).strip()
+        return cleaned.lower() not in cls.INVALID_SERIALS
+
     @classmethod
     def get_serial_number(cls):
         """
         Obtém a Tag do Equipamento / Número de Série (Service Tag) da máquina
-        usando Get-CimInstance Win32_BIOS prioritariamente de forma 100% silenciosa.
+        usando Get-CimInstance em uma única chamada PowerShell rápida e silenciosa,
+        com fallbacks seguros para Windows 10/11 (inclusive 24H2+ sem WMIC).
         """
-        # 1. Tentar via Get-CimInstance Win32_BIOS (especificado para equipamentos Dell, Lenovo, HP)
-        cmd_cim = 'powershell -NoProfile -Command "(Get-CimInstance -ClassName Win32_BIOS).SerialNumber"'
-        res = silent_check_output(cmd_cim, timeout=4)
-        if res and res.lower() not in ["", "none", "to be filled by o.e.m.", "default string"]:
-            return res
+        # 1. Consulta única via PowerShell CIM (BIOS -> SystemEnclosure -> ComputerSystemProduct)
+        ps_query = (
+            "$vals = @("
+            "(Get-CimInstance -ClassName Win32_BIOS -ErrorAction SilentlyContinue).SerialNumber,"
+            "(Get-CimInstance -ClassName Win32_SystemEnclosure -ErrorAction SilentlyContinue).SerialNumber,"
+            "(Get-CimInstance -ClassName Win32_ComputerSystemProduct -ErrorAction SilentlyContinue).IdentifyingNumber"
+            "); "
+            "foreach ($v in $vals) { if ($v -and $v.ToString().Trim()) { Write-Output $v.ToString().Trim() } }"
+        )
+        res = run_powershell(ps_query, timeout=5)
+        if res:
+            for line in res.splitlines():
+                if cls._is_valid_serial(line):
+                    return line.strip()
 
-        # 2. Tentar Win32_SystemEnclosure ou Win32_ComputerSystemProduct
-        cmd_enclosure = 'powershell -NoProfile -Command "(Get-CimInstance -ClassName Win32_SystemEnclosure).SerialNumber"'
-        res2 = silent_check_output(cmd_enclosure, timeout=3)
-        if res2 and res2.lower() not in ["", "none", "to be filled by o.e.m.", "default string"]:
-            return res2
+        # 2. Fallback via WMIC (apenas se disponível; removido no Windows 11 24H2+)
+        if shutil.which("wmic"):
+            res_wmic = silent_check_output("wmic bios get serialnumber", timeout=3)
+            lines = [l.strip() for l in res_wmic.splitlines() if l.strip() and "serialnumber" not in l.lower()]
+            if lines and cls._is_valid_serial(lines[0]):
+                return lines[0]
 
-        # 3. Fallback via WMIC (para compatibilidade legada)
-        res_wmic = silent_check_output("wmic bios get serialnumber", timeout=2)
-        lines = [l.strip() for l in res_wmic.splitlines() if l.strip() and "serialnumber" not in l.lower()]
-        if lines and lines[0].lower() not in ["", "none", "to be filled by o.e.m."]:
-            return lines[0]
-
-        # 4. Fallback no Registro (SystemSKU ou BaseBoardSerialNumber)
+        # 3. Fallback no Registro (SystemSKU)
         sku = cls.get_reg_value(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\BIOS", "SystemSKU", "")
-        if sku and sku.lower() not in ["", "none", "to be filled by o.e.m."]:
+        if cls._is_valid_serial(sku):
             return sku
 
-        return "Consultando via Admin..."
+        return "N/A (Sem Tag BIOS)" if is_admin() else "Consultando via Admin..."
 
     @classmethod
     def get_full_asset_data(cls):
@@ -381,12 +561,12 @@ class AssetCollector:
             "02:42:AC",  # Docker
             "00:FF:",    # TAP-Windows / VPN
         )
-        WIFI_KEYWORDS = ("wi-fi", "wifi", "wireless", "wlan", "802.11", "sem fio")
+        WIFI_KEYWORDS = ("wi-fi", "wifi", "wireless", "wlan", "802.11", "sem fio", "inalámbrica", "inalambrica")
 
-        # Tenta obter a lista oficial de nomes de placas puramente FÍSICAS via PowerShell
+        # Tenta obter a lista oficial de nomes de placas puramente FÍSICAS via PowerShell UTF-8
         physical_names = set()
         try:
-            ps_out = silent_check_output('powershell -NoProfile -Command "(Get-NetAdapter -Physical | Select-Object -ExpandProperty Name)"')
+            ps_out = run_powershell("(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name)", timeout=6)
             if ps_out:
                 for line in ps_out.splitlines():
                     line_clean = line.strip().lower()
@@ -399,6 +579,7 @@ class AssetCollector:
         primary_ip = None
         try:
             s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.settimeout(1.5)
             s.connect(("8.8.8.8", 80))
             primary_ip = s.getsockname()[0]
             s.close()
@@ -450,20 +631,22 @@ class AssetCollector:
                 if ipv4.startswith("192.168.56."):
                     continue
 
-                # Trata endereço APIPA do Windows (quando cabo de rede está desconectado)
+                is_wifi = any(w in name_lower for w in WIFI_KEYWORDS)
+                disconnected_label = "Não conectado (Sem rede Wi-Fi)" if is_wifi else "Não conectado (Cabo desconectado)"
+
+                # Trata endereço APIPA do Windows (quando interface não obteve DHCP / cabo desconectado)
                 if ipv4.startswith("169.254."):
-                    ipv4 = "Não conectado (Cabo desconectado)"
+                    ipv4 = disconnected_label
                     is_up = False
 
-                is_primary_ip = (ipv4 != "N/A" and ipv4 == primary_ip)
-                is_wifi = any(w in name_lower for w in WIFI_KEYWORDS)
+                is_primary_ip = (ipv4 != "N/A" and not ipv4.startswith("Não conectado") and ipv4 == primary_ip)
 
                 info = {
                     "name": if_name,
                     "category": "Rede Sem Fio (Wi-Fi)" if is_wifi else "Rede Principal (Ethernet)",
                     "type": "Wi-Fi" if is_wifi else "Ethernet",
                     "is_up": is_up,
-                    "ipv4": ipv4 if is_up and ipv4 not in ("N/A", "Não conectado (Cabo desconectado)") else ("Não conectado (Cabo desconectado)" if not is_up else ipv4),
+                    "ipv4": ipv4 if is_up and ipv4 != "N/A" and not ipv4.startswith("Não conectado") else (disconnected_label if not is_up else ipv4),
                     "mac": mac,
                     "speed": speed_str,
                     "is_primary": is_primary_ip
@@ -487,10 +670,10 @@ class AssetCollector:
                     score += 100
                 if item["is_up"]:
                     score += 50
-                # Prefere adaptadores de nome padrão físico 'Ethernet' ou 'Conexão Local'
-                if item["name"].lower() in ("ethernet", "conexão local", "rede local"):
+                # Prefere adaptadores de nome padrão físico (PT/EN/ES)
+                if item["name"].lower() in ("ethernet", "conexão local", "rede local", "local area connection", "lan"):
                     score += 30
-                if item["ipv4"] not in ("N/A", "Não conectado"):
+                if item["ipv4"] != "N/A" and not item["ipv4"].startswith("Não conectado"):
                     score += 10
                 return score
 
@@ -505,32 +688,38 @@ class AssetCollector:
                     score += 100
                 if item["is_up"]:
                     score += 50
-                if item["ipv4"] not in ("N/A", "Não conectado"):
+                if item["ipv4"] != "N/A" and not item["ipv4"].startswith("Não conectado"):
                     score += 25
                 return score
 
             candidates_wifi.sort(key=_score_wifi, reverse=True)
             result.append(candidates_wifi[0])
 
-        # Fallback de segurança se nada passou no filtro mas há conexão ativa
+        # Fallback de segurança se nada passou no filtro mas há conexão ativa (ex: máquinas virtuais)
         if not result and primary_ip:
             try:
+                stats_map = psutil.net_if_stats()
                 for if_name, addr_list in psutil.net_if_addrs().items():
-                    for a in addr_list:
-                        if a.family == socket.AF_INET and a.address == primary_ip:
-                            is_wifi = any(w in if_name.lower() for w in WIFI_KEYWORDS)
-                            result.append({
-                                "name": if_name,
-                                "category": "Rede Sem Fio (Wi-Fi)" if is_wifi else "Rede Principal (Ethernet)",
-                                "type": "Wi-Fi" if is_wifi else "Ethernet",
-                                "is_up": True,
-                                "ipv4": primary_ip,
-                                "mac": "N/A",
-                                "speed": "Auto",
-                                "is_primary": True
-                            })
-                            break
-                    if result:
+                    has_primary = any(a.family == socket.AF_INET and a.address == primary_ip for a in addr_list)
+                    if has_primary:
+                        mac_fb = "N/A"
+                        for a in addr_list:
+                            if hasattr(psutil, 'AF_LINK') and a.family == psutil.AF_LINK and a.address and a.address != "00:00:00:00:00:00":
+                                mac_fb = a.address
+                                break
+                        st_fb = stats_map.get(if_name)
+                        spd_fb = f"{st_fb.speed} Mbps" if st_fb and st_fb.speed > 0 else "Conectado"
+                        is_wifi = any(w in if_name.lower() for w in WIFI_KEYWORDS)
+                        result.append({
+                            "name": if_name,
+                            "category": "Rede Sem Fio (Wi-Fi)" if is_wifi else "Rede Principal (Ethernet)",
+                            "type": "Wi-Fi" if is_wifi else "Ethernet",
+                            "is_up": True,
+                            "ipv4": primary_ip,
+                            "mac": mac_fb,
+                            "speed": spd_fb,
+                            "is_primary": True
+                        })
                         break
             except Exception:
                 pass
@@ -605,7 +794,8 @@ class AssetCollector:
         uptime_str = str(uptime_delta).split('.')[0]
 
         report_sig = hashlib.sha256(f"{d['machine_guid']}_{d.get('serial_number')}_{now_str}".encode()).hexdigest()[:12].upper()
-        gpus_str = " | ".join(d.get('gpus', [])) if d.get('gpus') else "Adaptador de Vídeo Padrão"
+        esc = lambda v: html.escape(str(v if v is not None else "N/A"))
+        gpus_str = esc(" | ".join(d.get('gpus', [])) if d.get('gpus') else "Adaptador de Vídeo Padrão")
 
         # Tabela de Discos (formato tabular corporativo limpo, sem redundância)
         disks_rows = []
@@ -613,14 +803,14 @@ class AssetCollector:
             pct = disk.get('percent', 0)
             pill_class = "pill-danger" if pct > 90 else ("pill-warn" if pct > 75 else "pill-normal")
             status_lbl = "Crítico" if pct > 90 else ("Atenção" if pct > 75 else "Normal")
-            display_dev = disk.get('display_name', disk.get('device', 'N/A'))
+            display_dev = esc(disk.get('display_name', disk.get('device', 'N/A')))
             disks_rows.append(f"""
             <tr>
               <td style="font-weight:700; color:#0369A1;">{display_dev}</td>
-              <td>{disk.get('fstype', 'N/A')}</td>
-              <td style="text-align:right;">{format_bytes(disk.get('total', 0))}</td>
-              <td style="text-align:right;">{format_bytes(disk.get('used', 0))}</td>
-              <td style="text-align:right; font-weight:600; color:#059669;">{format_bytes(disk.get('free', 0))}</td>
+              <td>{esc(disk.get('fstype', 'N/A'))}</td>
+              <td style="text-align:right;">{esc(format_bytes(disk.get('total', 0)))}</td>
+              <td style="text-align:right;">{esc(format_bytes(disk.get('used', 0)))}</td>
+              <td style="text-align:right; font-weight:600; color:#059669;">{esc(format_bytes(disk.get('free', 0)))}</td>
               <td style="text-align:right;">{pct:.1f}%</td>
               <td style="text-align:center;"><span class="status-pill {pill_class}">{status_lbl}</span></td>
             </tr>
@@ -630,30 +820,30 @@ class AssetCollector:
         # Tabela de Rede (exclusivamente placa principal cabeada e Wi-Fi)
         net_rows = []
         for iface in d.get('net_interfaces', []):
-            category = iface.get('category', iface.get('type', 'Rede'))
+            category = esc(iface.get('category', iface.get('type', 'Rede')))
             is_up = iface.get('is_up', False)
             pill_class = "pill-normal" if is_up else "pill-offline"
             status_text = "Conectado" if is_up else "Desconectado"
             ipv4_val = iface.get('ipv4', 'N/A')
             if not is_up and ipv4_val in ("N/A", "", "None"):
-                ipv4_val = "Não conectado (Cabo desconectado)"
+                ipv4_val = "Não conectado (Sem rede Wi-Fi)" if iface.get('type') == 'Wi-Fi' else "Não conectado (Cabo desconectado)"
             net_rows.append(f"""
             <tr>
               <td style="font-weight:700; color:#0369A1;">{category}</td>
-              <td style="font-weight:600;">{iface.get('name', 'N/A')}</td>
-              <td style="font-family:Consolas, monospace;">{ipv4_val}</td>
-              <td style="font-family:Consolas, monospace;">{iface.get('mac', 'N/A')}</td>
-              <td style="text-align:center;">{iface.get('speed', 'Auto')}</td>
+              <td style="font-weight:600;">{esc(iface.get('name', 'N/A'))}</td>
+              <td style="font-family:Consolas, monospace;">{esc(ipv4_val)}</td>
+              <td style="font-family:Consolas, monospace;">{esc(iface.get('mac', 'N/A'))}</td>
+              <td style="text-align:center;">{esc(iface.get('speed', 'Auto'))}</td>
               <td style="text-align:center;"><span class="status-pill {pill_class}">{status_text}</span></td>
             </tr>
             """)
         net_rendered = "\n".join(net_rows) if net_rows else "<tr><td colspan='6' style='text-align:center; color:#64748B;'>Nenhuma interface essencial detectada.</td></tr>"
 
-        html = f"""<!DOCTYPE html>
+        html_doc = f"""<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
-<title>Ficha Técnica do Ativo - {d['hostname']}</title>
+<title>Ficha Técnica do Ativo - {esc(d['hostname'])}</title>
 <style>
   @page {{
     size: A4 portrait;
@@ -843,10 +1033,10 @@ class AssetCollector:
       <div class="doc-sub">Shorekeeper IT Asset Management & Control System</div>
     </div>
     <div class="masthead-meta">
-      <div><span class="tag-badge">TAG: {d.get('serial_number', 'N/A')}</span></div>
+      <div><span class="tag-badge">TAG: {esc(d.get('serial_number', 'N/A'))}</span></div>
       <div><strong>Documento:</strong> SHK-DOC-{report_sig}</div>
-      <div><strong>Data de Emissão:</strong> {now_str}</div>
-      <div><strong>Tempo de Atividade (Uptime):</strong> {uptime_str}</div>
+      <div><strong>Data de Emissão:</strong> {esc(now_str)}</div>
+      <div><strong>Tempo de Atividade (Uptime):</strong> {esc(uptime_str)}</div>
     </div>
   </div>
 
@@ -855,39 +1045,39 @@ class AssetCollector:
   <table class="doc-table">
     <tr>
       <td class="col-lbl">Tag (Service Tag)</td>
-      <td class="col-val"><span class="tag-val">{d.get('serial_number', 'N/A')}</span></td>
+      <td class="col-val"><span class="tag-val">{esc(d.get('serial_number', 'N/A'))}</span></td>
       <td class="col-lbl">Nome do Host</td>
-      <td class="col-val" style="font-weight:700;">{d['hostname']}</td>
+      <td class="col-val" style="font-weight:700;">{esc(d['hostname'])}</td>
     </tr>
     <tr>
       <td class="col-lbl">Fabricante</td>
-      <td class="col-val">{d['manufacturer']}</td>
+      <td class="col-val">{esc(d['manufacturer'])}</td>
       <td class="col-lbl">Usuário / Domínio</td>
-      <td class="col-val">{d['username']} @ {d['userdomain']}</td>
+      <td class="col-val">{esc(d['username'])} @ {esc(d['userdomain'])}</td>
     </tr>
     <tr>
       <td class="col-lbl">Modelo</td>
-      <td class="col-val">{d['model']}</td>
+      <td class="col-val">{esc(d['model'])}</td>
       <td class="col-lbl">Sistema Operacional</td>
-      <td class="col-val">{d['os_display']}</td>
+      <td class="col-val">{esc(d['os_display'])}</td>
     </tr>
     <tr>
       <td class="col-lbl">Tipo de Chassi</td>
-      <td class="col-val">{d['chassis_type']}</td>
+      <td class="col-val">{esc(d['chassis_type'])}</td>
       <td class="col-lbl">Build / Arquitetura</td>
-      <td class="col-val">Build {d['os_build']} ({d['os_arch']})</td>
+      <td class="col-val">Build {esc(d['os_build'])} ({esc(d['os_arch'])})</td>
     </tr>
     <tr>
       <td class="col-lbl">Placa-Mãe</td>
-      <td class="col-val">{d['motherboard_mfg']} {d['motherboard_prod']}</td>
+      <td class="col-val">{esc(d['motherboard_mfg'])} {esc(d['motherboard_prod'])}</td>
       <td class="col-lbl">Machine GUID</td>
-      <td class="col-val" style="font-size:9.5px;">{d['machine_guid']}</td>
+      <td class="col-val" style="font-size:9.5px;">{esc(d['machine_guid'])}</td>
     </tr>
     <tr>
       <td class="col-lbl">Versão BIOS</td>
-      <td class="col-val">{d['bios_version']} ({d['bios_date']})</td>
+      <td class="col-val">{esc(d['bios_version'])} ({esc(d['bios_date'])})</td>
       <td class="col-lbl">Fornecedor BIOS</td>
-      <td class="col-val">{d['bios_vendor']}</td>
+      <td class="col-val">{esc(d['bios_vendor'])}</td>
     </tr>
   </table>
 
@@ -896,13 +1086,13 @@ class AssetCollector:
   <table class="doc-table">
     <tr>
       <td class="col-lbl" style="width:20%;">Processador (CPU)</td>
-      <td class="col-val" style="font-weight:700;">{d['cpu_name']}</td>
+      <td class="col-val" style="font-weight:700;">{esc(d['cpu_name'])}</td>
       <td class="col-lbl" style="width:16%;">Núcleos</td>
       <td class="col-val">{d['cpu_cores_phys']} Físicos / {d['cpu_cores_log']} Lógicos</td>
     </tr>
     <tr>
       <td class="col-lbl">Memória RAM Total</td>
-      <td class="col-val" style="font-weight:700; color:#0284C7;">{d['ram_total_str']}</td>
+      <td class="col-val" style="font-weight:700; color:#0284C7;">{esc(d['ram_total_str'])}</td>
       <td class="col-lbl">Vídeo / GPU</td>
       <td class="col-val">{gpus_str}</td>
     </tr>
@@ -958,11 +1148,11 @@ class AssetCollector:
 </body>
 </html>
 """
-        return html
+        return html_doc
 
     @classmethod
     def find_browser_for_pdf(cls):
-        """Localiza o executável do Microsoft Edge ou Google Chrome no Windows."""
+        """Localiza Microsoft Edge, Google Chrome ou Brave via caminhos padrão, Registro e PATH."""
         candidates = [
             os.path.expandvars(r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"),
             os.path.expandvars(r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"),
@@ -970,7 +1160,23 @@ class AssetCollector:
             os.path.expandvars(r"%ProgramFiles%\Google\Chrome\Application\chrome.exe"),
             os.path.expandvars(r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe"),
             os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"),
+            os.path.expandvars(r"%ProgramFiles%\BraveSoftware\Brave-Browser\Application\brave.exe"),
+            os.path.expandvars(r"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\Application\brave.exe"),
         ]
+        for exe_name in ("msedge.exe", "chrome.exe", "brave.exe"):
+            for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+                reg_path = cls.get_reg_value(
+                    hive,
+                    rf"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe_name}",
+                    "",
+                    ""
+                )
+                if reg_path:
+                    candidates.append(reg_path.strip('"'))
+            which_path = shutil.which(exe_name)
+            if which_path:
+                candidates.append(which_path)
+
         for c in candidates:
             if c and os.path.isfile(c):
                 return c
@@ -980,7 +1186,7 @@ class AssetCollector:
     def generate_pdf_report(cls, output_pdf_path):
         """
         Gera a ficha técnica do ativo em formato PDF corporativo executivo em folha A4.
-        Utiliza o Microsoft Edge (ou Chrome) headless nativo do Windows com supressão de cabeçalhos/rodapés de navegador.
+        Utiliza Edge/Chrome/Brave headless com URI file:/// (suporte total a caminhos com acentos/espaços).
         Retorna (sucesso: bool, mensagem: str, caminho_final: str).
         """
         output_pdf_path = os.path.abspath(output_pdf_path)
@@ -988,9 +1194,9 @@ class AssetCollector:
         browser_exe = cls.find_browser_for_pdf()
 
         temp_dir = tempfile.gettempdir()
-        timestamp = int(time.time())
-        temp_html = os.path.join(temp_dir, f"shorekeeper_report_{timestamp}.html")
-        temp_profile = os.path.join(temp_dir, f"edge_pdf_profile_{timestamp}")
+        run_id = uuid.uuid4().hex[:10]
+        temp_html = os.path.join(temp_dir, f"shorekeeper_report_{run_id}.html")
+        temp_profile = os.path.join(temp_dir, f"sk_pdf_profile_{run_id}")
 
         try:
             with open(temp_html, "w", encoding="utf-8") as f:
@@ -1001,32 +1207,38 @@ class AssetCollector:
                 if out_dir and not os.path.exists(out_dir):
                     os.makedirs(out_dir, exist_ok=True)
 
-                edge_args = [
-                    browser_exe,
-                    "--headless",
-                    "--disable-gpu",
-                    f"--user-data-dir={temp_profile}",
-                    "--no-sandbox",
-                    "--no-pdf-header-footer",
-                    "--run-all-compositor-stages-before-draw",
-                    f"--print-to-pdf={output_pdf_path}",
-                    temp_html
-                ]
-                try:
-                    subprocess.run(
-                        edge_args,
-                        capture_output=True,
-                        text=True,
-                        timeout=35,
-                        creationflags=NO_WINDOW_FLAGS
-                    )
-                except Exception:
-                    pass
+                html_uri = Path(temp_html).resolve().as_uri()
+                for headless_flag in ("--headless", "--headless=new"):
+                    edge_args = [
+                        browser_exe,
+                        headless_flag,
+                        "--disable-gpu",
+                        f"--user-data-dir={temp_profile}",
+                        "--no-sandbox",
+                        "--no-first-run",
+                        "--no-default-browser-check",
+                        "--no-pdf-header-footer",
+                        "--run-all-compositor-stages-before-draw",
+                        f"--print-to-pdf={output_pdf_path}",
+                        html_uri
+                    ]
+                    try:
+                        subprocess.run(
+                            edge_args,
+                            capture_output=True,
+                            text=True,
+                            encoding="utf-8",
+                            errors="replace",
+                            timeout=35,
+                            creationflags=NO_WINDOW_FLAGS
+                        )
+                    except Exception:
+                        pass
 
-                if os.path.isfile(output_pdf_path) and os.path.getsize(output_pdf_path) > 0:
-                    return True, "Ficha técnica em PDF gerada com sucesso!", output_pdf_path
+                    if os.path.isfile(output_pdf_path) and os.path.getsize(output_pdf_path) > 0:
+                        return True, "Ficha técnica em PDF gerada com sucesso!", output_pdf_path
 
-            # Fallback: Se o Edge não estiver presente ou falhar, salva como HTML de alta fidelidade
+            # Fallback: Se nenhum navegador Chromium estiver presente ou falhar, salva como HTML de alta fidelidade
             fallback_html = output_pdf_path
             if fallback_html.lower().endswith(".pdf"):
                 fallback_html = fallback_html[:-4] + ".html"
@@ -1034,7 +1246,7 @@ class AssetCollector:
             with open(fallback_html, "w", encoding="utf-8") as f:
                 f.write(html_content)
 
-            return False, f"O Microsoft Edge não pôde gerar o arquivo PDF diretamente.\nA ficha técnica estilizada foi salva em HTML em:\n{fallback_html}", fallback_html
+            return False, f"Nenhum navegador compatível (Edge/Chrome/Brave) pôde gerar o PDF diretamente.\nA ficha técnica estilizada foi salva em HTML em:\n{fallback_html}", fallback_html
 
         except Exception as e:
             return False, f"Falha ao gerar relatório: {e}", output_pdf_path
@@ -1057,15 +1269,20 @@ class StorageManager(ctk.CTkToplevel):
         super().__init__(parent)
 
         self.title("Shorekeeper // Gerenciador de Armazenamento do Ativo")
-        self.minsize(900, 600)
+        self.minsize(780, 500)
         self.configure(fg_color=CLR_BG_DARK)
-        self.attributes("-topmost", True)
-        center_window_on_screen(self, 1100, 700)
+        apply_window_icon(self)
+        self.transient(parent)
+        center_window_on_screen(self, 1080, 680)
+        self.lift()
+        self.focus_force()
+        self.protocol("WM_DELETE_WINDOW", self.on_close)
 
         self.grid_columnconfigure(1, weight=1)
         self.grid_rowconfigure(0, weight=1)
 
         self.executor = ThreadPoolExecutor(max_workers=4)
+        self._closing = False
         self.caminho_atual = ""
         self.current_items_data = []
         self.max_size_in_folder = 1
@@ -1143,9 +1360,18 @@ class StorageManager(ctk.CTkToplevel):
         self.file_list.grid(row=2, column=0, sticky="nsew")
 
         self.carregar_discos()
-        sys_drive = os.getenv("SystemDrive", "C:") + "\\"
+        sys_drive = SYSTEM_DRIVE + "\\"
         if os.path.exists(sys_drive):
             self.navegar(sys_drive)
+
+    def on_close(self):
+        self._closing = True
+        self.nav_token += 1
+        try:
+            self.executor.shutdown(wait=False, cancel_futures=True)
+        except Exception:
+            pass
+        self.destroy()
 
     def carregar_discos(self):
         for widget in self.scrollable_drives.winfo_children():
@@ -1192,8 +1418,10 @@ class StorageManager(ctk.CTkToplevel):
 
     def navegar_entry(self):
         path = self.path_entry.get().strip()
+        if len(path) == 2 and path[1] == ":":
+            path += "\\"
         if os.path.exists(path) and os.path.isdir(path):
-            self.navegar(path)
+            self.navegar(os.path.normpath(path))
         else:
             messagebox.showwarning("Caminho Inválido", f"O diretório informado não foi encontrado:\n{path}", parent=self)
 
@@ -1351,7 +1579,7 @@ class StorageManager(ctk.CTkToplevel):
         total = 0
         try:
             for root, dirs, files in os.walk(path):
-                if self.nav_token != token:
+                if self._closing or self.nav_token != token:
                     return
                 for f in files:
                     try:
@@ -1364,7 +1592,7 @@ class StorageManager(ctk.CTkToplevel):
         self.folder_size_cache[path] = total
 
         def _update():
-            if self.nav_token == token and lbl_widget.winfo_exists():
+            if not self._closing and self.nav_token == token and lbl_widget.winfo_exists():
                 lbl_widget.configure(text=format_bytes(total))
                 for item in self.current_items_data:
                     if item['path'] == path:
@@ -1372,16 +1600,40 @@ class StorageManager(ctk.CTkToplevel):
                         break
                 if total > self.max_size_in_folder:
                     self.max_size_in_folder = total
-                if self.max_size_in_folder > 0:
+                if self.max_size_in_folder > 0 and bar_widget.winfo_exists():
                     bar_widget.set(min(1.0, total / self.max_size_in_folder))
 
-        self.after(0, _update)
+        try:
+            if not self._closing and self.winfo_exists():
+                self.after(0, _update)
+        except Exception:
+            pass
 
     def excluir_item(self, path, is_folder):
+        norm = os.path.normcase(os.path.normpath(path))
+        protected = {
+            os.path.normcase(SYSTEM_DRIVE + "\\"),
+            os.path.normcase(os.environ.get("SystemRoot", "C:\\Windows")),
+            os.path.normcase(os.environ.get("ProgramFiles", "C:\\Program Files")),
+        }
+        if norm in protected or (len(norm) <= 3 and norm.endswith("\\")):
+            messagebox.showerror(
+                "Ação Bloqueada",
+                f"Por segurança, não é permitido excluir uma unidade raiz ou diretório crítico do Windows:\n\n{path}",
+                parent=self
+            )
+            return
+
         msg = f"Confirma a exclusão definitiva do item abaixo?\n\n{path}"
         if is_folder:
             msg += "\n\n(Atenção: Todos os arquivos e subpastas serão destruídos!)"
         if messagebox.askyesno("Excluir Item", msg, parent=self):
+            if is_folder and not messagebox.askyesno(
+                "Segunda Confirmação",
+                f"Última confirmação: excluir PERMANENTEMENTE a pasta e todo o seu conteúdo?\n\n{path}",
+                parent=self
+            ):
+                return
             try:
                 if is_folder:
                     shutil.rmtree(path)
@@ -1407,10 +1659,13 @@ class ShutdownCommandGeneratorWindow(ctk.CTkToplevel):
         super().__init__(parent)
 
         self.title("Shorekeeper // Gerador de Comandos Shutdown / Reboot para Servidores")
-        self.minsize(680, 580)
+        self.minsize(620, 500)
         self.configure(fg_color=CLR_BG_DARK)
-        self.attributes("-topmost", True)
+        apply_window_icon(self)
+        self.transient(parent)
         center_window_on_screen(self, 740, 640)
+        self.lift()
+        self.focus_force()
 
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(0, weight=1)
@@ -1605,7 +1860,7 @@ class ShutdownCommandGeneratorWindow(ctk.CTkToplevel):
     def set_date_preset(self, which):
         now = datetime.now()
         if which == "tomorrow":
-            target = now.replace(day=now.day + 1)
+            target = now + timedelta(days=1)
         else:
             target = now
         self.in_day.delete(0, "end"); self.in_day.insert(0, target.strftime("%d"))
@@ -1636,35 +1891,14 @@ class ShutdownCommandGeneratorWindow(ctk.CTkToplevel):
             mn = int(self.in_min.get().strip())
 
             target_dt = datetime(y, m, d, h, mn, 0)
-            now = datetime.now()
-            diff_sec = int((target_dt - now).total_seconds())
-
-            act = self.opt_action.get()
-            server = self.in_server.get().strip()
-            server_arg = f" /m \\\\{server.lstrip(r'\\')}" if server else ""
-            reason = self.in_reason.get().strip()
-            reason_arg = f' /c "{reason}"' if reason else ""
-            force_arg = " /f" if self.opt_force.get() == 1 else ""
-
-            if "Cancelar" in act:
-                cmd = f"shutdown /a{server_arg}"
-                self.lbl_diff_summary.configure(text="Comando de cancelamento selecionado", text_color=CLR_TEXT_MUTED)
-            else:
-                flag = "/r" if "Reiniciar" in act else "/s"
-                if diff_sec < 0:
-                    self.lbl_diff_summary.configure(text="Data no passado! Ajustando para 0s", text_color=CLR_DANGER)
-                    diff_sec = 0
-                else:
-                    hrs = diff_sec // 3600
-                    mins = (diff_sec % 3600) // 60
-                    secs = diff_sec % 60
-                    self.lbl_diff_summary.configure(
-                        text=f"Faltam {hrs}h {mins}m {secs}s  (Total: {diff_sec} segundos)",
-                        text_color=CLR_SUCCESS
-                    )
-
-                cmd = f"shutdown {flag}{force_arg}{server_arg} /t {diff_sec}{reason_arg}"
-
+            cmd, _, status_text, status_color = build_shutdown_command(
+                self.opt_action.get(),
+                target_dt,
+                server=self.in_server.get(),
+                reason=self.in_reason.get(),
+                force=(self.opt_force.get() == 1),
+            )
+            self.lbl_diff_summary.configure(text=status_text, text_color=status_color)
             self.cmd_output.delete(0, "end")
             self.cmd_output.insert(0, cmd)
         except Exception:
@@ -1679,8 +1913,7 @@ class ShutdownCommandGeneratorWindow(ctk.CTkToplevel):
             messagebox.showinfo("Comando Copiado", f"Comando copiado para a área de transferência:\n\n{cmd}", parent=self)
 
     def copy_abort_command(self):
-        server = self.in_server.get().strip()
-        cmd = f"shutdown /a /m \\\\{server.lstrip(r'\\')}" if server else "shutdown /a"
+        cmd = build_shutdown_abort_command(self.in_server.get())
         self.clipboard_clear()
         self.clipboard_append(cmd)
         self.update()
@@ -1691,8 +1924,18 @@ class ShutdownCommandGeneratorWindow(ctk.CTkToplevel):
         if not cmd:
             return
         if messagebox.askyesno("Executar Comando", f"Deseja executar este comando localmente nesta máquina?\n\n{cmd}", parent=self):
-            silent_run(cmd)
-            messagebox.showinfo("Comando Executado", "Comando enviado com sucesso ao sistema operacional.", parent=self)
+            res = silent_run(cmd)
+            if res is None:
+                messagebox.showerror("Erro", "Falha ao invocar o comando shutdown.", parent=self)
+            elif res.returncode != 0:
+                detail = (res.stderr or res.stdout or "").strip()
+                messagebox.showwarning(
+                    "Aviso do Sistema",
+                    f"O comando retornou código {res.returncode}.\n{detail}",
+                    parent=self
+                )
+            else:
+                messagebox.showinfo("Comando Executado", "Comando enviado com sucesso ao sistema operacional.", parent=self)
 
 
 # ==============================================================================
@@ -1704,9 +1947,12 @@ class ShorekeeperApp(ctk.CTk):
         super().__init__()
 
         self.title("Shorekeeper // Asset Telemetry & Device Control Center")
-        self.minsize(1050, 680)
+        self.minsize(880, 580)
         self.configure(fg_color=CLR_BG_DARK)
+        apply_window_icon(self)
         center_window_on_screen(self, 1220, 780)
+        self._closing = False
+        self.protocol("WM_DELETE_WINDOW", self.on_app_close)
 
         # Variáveis de monitoramento contínuo
         self.last_net_io = psutil.net_io_counters()
@@ -1719,7 +1965,7 @@ class ShorekeeperApp(ctk.CTk):
 
         # Layout Principal (2 colunas: Conteúdo Geral à esquerda, Shorekeeper à direita)
         self.grid_columnconfigure(0, weight=1)
-        self.grid_columnconfigure(1, weight=0) # Sidebar Shorekeeper
+        self.grid_columnconfigure(1, weight=0)  # Sidebar Shorekeeper
         self.grid_rowconfigure(0, weight=1)
 
         # 1. Configuração da Sidebar Shorekeeper
@@ -1732,11 +1978,16 @@ class ShorekeeperApp(ctk.CTk):
         self.update_telemetry_loop()
         self.animate_shorekeeper_loop()
 
-        # Atualização assíncrona da Tag do Equipamento caso necessário
-        self.after(300, self.async_refresh_tag)
+        # Atualização assíncrona da Tag apenas se ainda estiver pendente
+        if self.asset_data.get("serial_number") in ("", "N/A", "Consultando via Admin..."):
+            self.after(300, self.async_refresh_tag)
 
         # Saudação inicial contextual
         self.after(500, self.initial_greeting)
+
+    def on_app_close(self):
+        self._closing = True
+        self.destroy()
 
     # --------------------------------------------------------------------------
     # SIDEBAR SHOREKEEPER (PERSONA & STATUS)
@@ -1845,6 +2096,8 @@ class ShorekeeperApp(ctk.CTk):
 
     def animate_shorekeeper_loop(self):
         """Efeito respiratório sutil e otimizado para economizar CPU."""
+        if self._closing or not self.winfo_exists():
+            return
         self.breath_phase += 0.08
         offset = int(4 * (0.5 * (1 + math.sin(self.breath_phase))))
         try:
@@ -1855,7 +2108,8 @@ class ShorekeeperApp(ctk.CTk):
 
     def speak(self, message):
         """Atualiza a fala da Shorekeeper com segurança."""
-        self.dialogue_text.configure(text=message)
+        if not self._closing and hasattr(self, "dialogue_text") and self.dialogue_text.winfo_exists():
+            self.dialogue_text.configure(text=message)
 
     def initial_greeting(self):
         hour = datetime.now().hour
@@ -1864,7 +2118,8 @@ class ShorekeeperApp(ctk.CTk):
         host = self.asset_data.get("hostname", "dispositivo")
         tag = self.asset_data.get("serial_number", "")
         tag_str = f" [Tag: {tag}]" if tag and tag not in ["N/A", "Consultando via Admin..."] else ""
-        self.speak(f"{periodo}, {user}.\nEstou monitorando o ativo '{host}'{tag_str}.\nTodos os sensores e controles estão ativos.")
+        priv_str = "Modo Administrador" if is_admin() else "Modo Usuário Padrão"
+        self.speak(f"{periodo}, {user}.\nEstou monitorando o ativo '{host}'{tag_str}.\n({priv_str}) — Sensores e controles ativos.")
 
     # --------------------------------------------------------------------------
     # PAINEL PRINCIPAL & ABAS
@@ -2037,6 +2292,18 @@ class ShorekeeperApp(ctk.CTk):
         )
         btn_open_storage.pack(side="right")
 
+        btn_refresh_disks = ctk.CTkButton(
+            head_st,
+            text="↻ Atualizar",
+            command=self.refresh_storage_units,
+            fg_color="#162030",
+            hover_color=CLR_ACCENT_HOVER,
+            width=90,
+            height=26,
+            font=("Segoe UI", 11)
+        )
+        btn_refresh_disks.pack(side="right", padx=(0, 6))
+
         self.drives_container = ctk.CTkFrame(card_storage, fg_color="transparent")
         self.drives_container.pack(fill="x", padx=15, pady=(0, 12))
         self.render_storage_units()
@@ -2061,6 +2328,11 @@ class ShorekeeperApp(ctk.CTk):
 
         ctk.CTkLabel(card, textvariable=var_sub, font=("Segoe UI", 10), text_color=CLR_TEXT_MUTED, wraplength=200, justify="left").pack(anchor="w", padx=15, pady=(0, 10))
 
+    def refresh_storage_units(self):
+        self.asset_data["disks"] = AssetCollector.get_full_asset_data().get("disks", [])
+        self.render_storage_units()
+        self.speak("Unidades de armazenamento atualizadas.")
+
     def render_storage_units(self):
         for w in self.drives_container.winfo_children():
             w.destroy()
@@ -2071,7 +2343,8 @@ class ShorekeeperApp(ctk.CTk):
 
             top = ctk.CTkFrame(row, fg_color="transparent")
             top.pack(fill="x", padx=10, pady=(6, 2))
-            ctk.CTkLabel(top, text=f"Disco {d['device']} [{d['fstype']}]", font=("Segoe UI", 12, "bold"), text_color=CLR_TEXT_PRIMARY).pack(side="left")
+            disk_label = d.get('display_name', d['device'])
+            ctk.CTkLabel(top, text=f"Disco {disk_label} [{d['fstype']}]", font=("Segoe UI", 12, "bold"), text_color=CLR_TEXT_PRIMARY).pack(side="left")
             ctk.CTkLabel(top, text=f"{format_bytes(d['free'])} livres de {format_bytes(d['total'])} ({d['percent']}%)", font=("Consolas", 11), text_color=CLR_TEXT_MUTED).pack(side="right")
 
             pb = ctk.CTkProgressBar(row, height=6)
@@ -2182,10 +2455,40 @@ class ShorekeeperApp(ctk.CTk):
         self.create_shortcut_btn(tools_grid, 1, 1, "Serviços do Windows", "services.msc")
         self.create_shortcut_btn(tools_grid, 1, 2, "Monitor de Recursos", "resmon")
         self.create_shortcut_btn(tools_grid, 1, 3, "Painel de Controle", "control")
-        self.create_shortcut_btn(tools_grid, 2, 0, "Repositório Ninite (WPF)", f'powershell -ExecutionPolicy Bypass -File "{SHOREKEEPER_PS1}"')
+        self.create_shortcut_btn(tools_grid, 2, 0, "Repositório Ninite (WPF)", self.launch_ninite_assistant)
         self.create_shortcut_btn(tools_grid, 2, 1, "Editor do Registro", "regedit")
         self.create_shortcut_btn(tools_grid, 2, 2, "Configuração do Sistema", "msconfig")
         self.create_shortcut_btn(tools_grid, 2, 3, "Propriedades do Sistema", "sysdm.cpl")
+
+    def launch_ninite_assistant(self):
+        if not os.path.isfile(SHOREKEEPER_PS1):
+            messagebox.showwarning(
+                "Assistente não encontrado",
+                f"O arquivo auxiliar Shorekeeper.ps1 não foi encontrado em:\n{SHOREKEEPER_PS1}",
+                parent=self
+            )
+            return
+
+        target_ps1 = SHOREKEEPER_PS1
+        if getattr(sys, "frozen", False):
+            # Em modo executável único (--onefile), extrai para pasta estável para suportar UAC
+            # e continuar funcionando mesmo se a janela principal for fechada.
+            try:
+                base_cache = os.path.join(
+                    os.environ.get("LOCALAPPDATA", tempfile.gettempdir()),
+                    "ShorekeeperAssetControl",
+                    "modules"
+                )
+                os.makedirs(base_cache, exist_ok=True)
+                target_ps1 = os.path.join(base_cache, "Shorekeeper.ps1")
+                shutil.copy2(SHOREKEEPER_PS1, target_ps1)
+                if os.path.isfile(SHOREKEEPER_IMG):
+                    shutil.copy2(SHOREKEEPER_IMG, os.path.join(base_cache, "Shorekeeper.png"))
+            except Exception:
+                target_ps1 = SHOREKEEPER_PS1
+
+        ps_exe = shutil.which("powershell.exe") or "powershell"
+        subprocess.Popen([ps_exe, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", target_ps1])
 
     def create_action_btn(self, parent, r, c, text, cmd, bg_color):
         btn = ctk.CTkButton(
@@ -2202,10 +2505,11 @@ class ShorekeeperApp(ctk.CTk):
         btn.grid(row=r, column=c, padx=4, pady=4, sticky="ew")
 
     def create_shortcut_btn(self, parent, r, c, text, cmd):
+        handler = cmd if callable(cmd) else (lambda c_str=cmd: subprocess.Popen(c_str, shell=True))
         btn = ctk.CTkButton(
             parent,
             text=text,
-            command=lambda: subprocess.Popen(cmd, shell=True),
+            command=handler,
             fg_color="#121724",
             hover_color="#1E2A40",
             height=30,
@@ -2223,24 +2527,36 @@ class ShorekeeperApp(ctk.CTk):
     def action_restart_explorer(self):
         self.speak("Reiniciando processo Windows Explorer...")
         def _task():
-            silent_run("taskkill /f /im explorer.exe & start explorer.exe")
-            self.after(1500, lambda: self.speak("Windows Explorer reiniciado com sucesso."))
+            silent_run("taskkill /f /im explorer.exe")
+            time.sleep(0.6)
+            try:
+                subprocess.Popen(["explorer.exe"])
+            except Exception:
+                silent_run("start explorer.exe")
+            self.after(1200, lambda: self.speak("Windows Explorer reiniciado com sucesso."))
         threading.Thread(target=_task, daemon=True).start()
 
     def action_purge_ram(self):
         self.speak("Executando otimização e limpeza de cache de memória RAM...")
         def _task():
             freed = 0
+            # PROCESS_QUERY_INFORMATION (0x0400) | PROCESS_SET_QUOTA (0x0100)
+            access_flags = 0x0500
             for proc in psutil.process_iter(['pid']):
+                pid = proc.info.get('pid')
+                if not pid or pid <= 4:
+                    continue
                 try:
-                    handle = ctypes.windll.kernel32.OpenProcess(0x001F0FFF, False, proc.info['pid'])
+                    handle = ctypes.windll.kernel32.OpenProcess(access_flags, False, pid)
                     if handle:
-                        ctypes.windll.psapi.EmptyWorkingSet(handle)
-                        ctypes.windll.kernel32.CloseHandle(handle)
-                        freed += 1
+                        try:
+                            if ctypes.windll.psapi.EmptyWorkingSet(handle):
+                                freed += 1
+                        finally:
+                            ctypes.windll.kernel32.CloseHandle(handle)
                 except Exception:
                     pass
-            self.after(500, lambda: self.speak(f"Memória otimizada. Conjuntos de trabalho de {freed} processos foram liberados."))
+            self.after(300, lambda: self.speak(f"Memória otimizada. Conjuntos de trabalho de {freed} processos foram liberados."))
         threading.Thread(target=_task, daemon=True).start()
 
     def action_reboot_pc(self):
@@ -2256,12 +2572,23 @@ class ShorekeeperApp(ctk.CTk):
     # Processos
     def refresh_process_table(self):
         self.cached_procs = []
-        for p in psutil.process_iter(['pid', 'name', 'cpu_percent', 'memory_percent']):
+        cores = max(1, psutil.cpu_count(logical=True) or 1)
+        for p in psutil.process_iter(['pid', 'name', 'cpu_percent', 'memory_percent', 'memory_info']):
             try:
-                self.cached_procs.append(p.info)
+                info = p.info
+                pid = info.get('pid')
+                if pid in (0, None):
+                    continue
+                info['cpu_norm'] = min(100.0, (info.get('cpu_percent') or 0.0) / cores)
+                mem_info = info.get('memory_info')
+                info['rss_bytes'] = mem_info.rss if mem_info else 0
+                self.cached_procs.append(info)
             except Exception:
                 pass
-        self.cached_procs.sort(key=lambda x: (x.get('cpu_percent') or 0), reverse=True)
+        self.cached_procs.sort(
+            key=lambda x: (x.get('cpu_norm') or 0.0, x.get('memory_percent') or 0.0),
+            reverse=True
+        )
         self.filter_process_table()
 
     def filter_process_table(self):
@@ -2276,8 +2603,9 @@ class ShorekeeperApp(ctk.CTk):
         for p in items[:12]:
             pid = p.get('pid')
             name = p.get('name') or 'N/A'
-            cpu = p.get('cpu_percent') or 0.0
-            mem = p.get('memory_percent') or 0.0
+            cpu = p.get('cpu_norm') or 0.0
+            mem_pct = p.get('memory_percent') or 0.0
+            mem_mb = (p.get('rss_bytes') or 0) / (1024 * 1024)
 
             row = ctk.CTkFrame(self.proc_container, fg_color="transparent", height=28)
             row.pack(fill="x", pady=1)
@@ -2285,7 +2613,7 @@ class ShorekeeperApp(ctk.CTk):
             ctk.CTkLabel(row, text=str(pid), font=("Consolas", 10), width=70, anchor="w", text_color=CLR_TEXT_MUTED).pack(side="left", padx=5)
             ctk.CTkLabel(row, text=name, font=("Segoe UI", 11), anchor="w", text_color=CLR_TEXT_PRIMARY).pack(side="left", fill="x", expand=True)
             ctk.CTkLabel(row, text=f"{cpu:.1f}%", font=("Consolas", 10), width=70, anchor="e", text_color=CLR_ACCENT_BLUE).pack(side="left", padx=5)
-            ctk.CTkLabel(row, text=f"{mem:.1f}%", font=("Consolas", 10), width=90, anchor="e", text_color=CLR_TEXT_MUTED).pack(side="left", padx=5)
+            ctk.CTkLabel(row, text=f"{mem_mb:.0f} MB ({mem_pct:.1f}%)", font=("Consolas", 10), width=110, anchor="e", text_color=CLR_TEXT_MUTED).pack(side="left", padx=5)
 
             btn_kill = ctk.CTkButton(
                 row,
@@ -2446,9 +2774,14 @@ class ShorekeeperApp(ctk.CTk):
 
     def log_to_console(self, text):
         def _write():
-            self.console_box.insert("end", text + "\n")
-            self.console_box.see("end")
-        self.after(0, _write)
+            if not self._closing and hasattr(self, "console_box") and self.console_box.winfo_exists():
+                self.console_box.insert("end", text + "\n")
+                self.console_box.see("end")
+        try:
+            if not self._closing and self.winfo_exists():
+                self.after(0, _write)
+        except Exception:
+            pass
 
     def clear_console(self):
         self.console_box.delete("1.0", "end")
@@ -2473,28 +2806,42 @@ class ShorekeeperApp(ctk.CTk):
         self.log_to_console("\n[OPERACAO]: Limpeza de Arquivos Temporarios e Cache...")
         def _worker():
             count = 0
-            for temp_dir in [os.environ.get("TEMP"), os.path.join(os.environ.get("SystemRoot", "C:\\Windows"), "Temp")]:
-                if temp_dir and os.path.exists(temp_dir):
-                    try:
-                        for entry in os.scandir(temp_dir):
-                            try:
-                                if entry.is_file():
-                                    os.remove(entry.path)
-                                    count += 1
-                                elif entry.is_dir():
-                                    shutil.rmtree(entry.path, ignore_errors=True)
-                                    count += 1
-                            except Exception:
-                                pass
-                    except Exception:
-                        pass
+            temp_dirs = [
+                tempfile.gettempdir(),
+                os.path.join(os.environ.get("SystemRoot", f"{SYSTEM_DRIVE}\\Windows"), "Temp")
+            ]
+            seen = set()
+            for temp_dir in temp_dirs:
+                if not temp_dir:
+                    continue
+                norm_dir = os.path.normcase(os.path.normpath(temp_dir))
+                if norm_dir in seen or not os.path.exists(temp_dir):
+                    continue
+                seen.add(norm_dir)
+                try:
+                    for entry in os.scandir(temp_dir):
+                        try:
+                            if entry.is_file(follow_symlinks=False):
+                                os.remove(entry.path)
+                                count += 1
+                            elif entry.is_dir(follow_symlinks=False):
+                                shutil.rmtree(entry.path, ignore_errors=True)
+                                count += 1
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
             self.log_to_console(f"[SUCESSO]: {count} itens temporários foram purgados.")
             self.after(500, lambda: self.speak(f"Limpeza de cache concluída. {count} artefatos removidos."))
-            # Aciona cleanmgr do Windows
-            subprocess.Popen("cleanmgr /sagerun:1", shell=True)
+            if shutil.which("cleanmgr"):
+                subprocess.Popen("cleanmgr /sagerun:1", shell=True)
         threading.Thread(target=_worker, daemon=True).start()
 
     def run_winget_upgrade(self):
+        if not shutil.which("winget"):
+            self.log_to_console("[AVISO]: Winget não está instalado nesta máquina (instale 'Instalador de Aplicativo' na Microsoft Store).")
+            self.speak("Winget não foi encontrado neste sistema.")
+            return
         self.speak("Iniciando atualização de pacotes de software com Winget...")
         self.log_to_console("\n[OPERACAO]: winget upgrade --all")
         run_cmd_async(
@@ -2505,13 +2852,24 @@ class ShorekeeperApp(ctk.CTk):
         )
 
     def run_chkdsk_tool(self):
-        self.speak("Agendando verificação de integridade de disco para o próximo boot...")
-        self.log_to_console("\n[OPERACAO]: echo y | chkdsk C: /f")
-        run_cmd_async("echo y | chkdsk C: /f", on_line=self.log_to_console, on_done=lambda c: self.speak("Chkdsk agendado com sucesso."), as_admin=True)
+        drive_letter = SYSTEM_DRIVE[0]
+        self.speak(f"Agendando verificação de integridade de disco ({SYSTEM_DRIVE}) para o próximo boot...")
+        self.log_to_console(f"\n[OPERACAO]: Agendando verificação offline no volume {SYSTEM_DRIVE}")
+        # Independente de idioma (funciona em PT-BR, EN-US, ES, etc.)
+        cmd = (
+            f'powershell -NoProfile -ExecutionPolicy Bypass -Command '
+            f'"try {{ Repair-Volume -DriveLetter {drive_letter} -OfflineScanAndFix -ErrorAction Stop }} '
+            f'catch {{ fsutil dirty set {SYSTEM_DRIVE} }}"'
+        )
+        run_cmd_async(cmd, on_line=self.log_to_console, on_done=lambda c: self.speak("Verificação de disco agendada para o próximo boot."), as_admin=True)
 
     def create_system_restore_point(self):
-        self.speak("Criando ponto de restauração do sistema...")
-        ps_cmd = "powershell -Command \"Enable-ComputerRestore -Drive 'C:'; Checkpoint-Computer -Description 'Shorekeeper_Checkpoint' -RestorePointType 'MODIFY_SETTINGS'\""
+        self.speak(f"Criando ponto de restauração do sistema ({SYSTEM_DRIVE})...")
+        ps_cmd = (
+            f"powershell -NoProfile -ExecutionPolicy Bypass -Command "
+            f"\"Enable-ComputerRestore -Drive '{SYSTEM_DRIVE}\\'; "
+            f"Checkpoint-Computer -Description 'Shorekeeper_Checkpoint' -RestorePointType 'MODIFY_SETTINGS'\""
+        )
         self.log_to_console("\n[OPERACAO]: Criando Ponto de Restauracao...")
         run_cmd_async(ps_cmd, on_line=self.log_to_console, on_done=lambda c: self.speak("Ponto de restauração criado."), as_admin=True)
 
@@ -2533,30 +2891,25 @@ class ShorekeeperApp(ctk.CTk):
         net_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
         net_card.pack(fill="x", pady=(0, 15))
 
-        ctk.CTkLabel(net_card, text="🌐 ADAPTADORES DE REDE DO DISPOSITIVO (ETHERNET & WI-FI)", font=("Segoe UI", 13, "bold"), text_color=CLR_ACCENT_BLUE).pack(anchor="w", padx=15, pady=(12, 6))
+        net_head = ctk.CTkFrame(net_card, fg_color="transparent")
+        net_head.pack(fill="x", padx=15, pady=(12, 6))
+        ctk.CTkLabel(net_head, text="🌐 ADAPTADORES DE REDE DO DISPOSITIVO (ETHERNET & WI-FI)", font=("Segoe UI", 13, "bold"), text_color=CLR_ACCENT_BLUE).pack(side="left")
 
-        if not self.asset_data['net_interfaces']:
-            ctk.CTkLabel(net_card, text="Nenhum adaptador de rede essencial detectado.", font=("Segoe UI", 11), text_color=CLR_TEXT_MUTED).pack(anchor="w", padx=20, pady=10)
+        btn_refresh_net = ctk.CTkButton(
+            net_head,
+            text="↻ Atualizar",
+            width=95,
+            height=26,
+            command=self.refresh_network_interfaces,
+            fg_color="#1E2A40",
+            hover_color=CLR_ACCENT_HOVER,
+            font=("Segoe UI", 11)
+        )
+        btn_refresh_net.pack(side="right")
 
-        for iface in self.asset_data['net_interfaces']:
-            row = ctk.CTkFrame(net_card, fg_color="#0F131D", corner_radius=6, border_color="#1E2638", border_width=1)
-            row.pack(fill="x", padx=15, pady=4)
-
-            top = ctk.CTkFrame(row, fg_color="transparent")
-            top.pack(fill="x", padx=10, pady=(6, 2))
-
-            status_icon = "🟢" if iface['is_up'] else "⚪"
-            category_title = iface.get('category', iface['name'])
-            ctk.CTkLabel(top, text=f"{status_icon} {category_title} — {iface['name']}", font=("Segoe UI", 12, "bold"), text_color=CLR_TEXT_PRIMARY).pack(side="left")
-            conn_status = "Conectado" if iface['is_up'] else "Desconectado"
-            ctk.CTkLabel(top, text=f"Velocidade: {iface['speed']} • {conn_status}", font=("Consolas", 10), text_color=CLR_TEXT_MUTED).pack(side="right")
-
-            sub = ctk.CTkFrame(row, fg_color="transparent")
-            sub.pack(fill="x", padx=10, pady=(0, 6))
-            ctk.CTkLabel(sub, text=f"IPv4: {iface['ipv4']}", font=("Consolas", 11, "bold"), text_color=CLR_ACCENT_BLUE).pack(side="left")
-            ctk.CTkLabel(sub, text=f"MAC: {iface['mac']}", font=("Consolas", 11), text_color=CLR_TEXT_MUTED).pack(side="right")
-
-        ctk.CTkFrame(net_card, height=6, fg_color="transparent").pack()
+        self.net_ifaces_container = ctk.CTkFrame(net_card, fg_color="transparent")
+        self.net_ifaces_container.pack(fill="x", padx=15, pady=(0, 10))
+        self.render_network_interfaces()
 
         # Ferramenta de Teste de Ping Interativa
         ping_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
@@ -2594,9 +2947,62 @@ class ShorekeeperApp(ctk.CTk):
         self.create_action_btn(net_actions, 0, 2, "Reset Winsock", lambda: run_cmd_async("netsh winsock reset", on_line=self.log_to_console, as_admin=True), "#1E2A40")
         self.create_action_btn(net_actions, 0, 3, "Conexões (NCPA)", lambda: subprocess.Popen("control ncpa.cpl", shell=True), "#1E2A40")
 
+    def render_network_interfaces(self):
+        for w in self.net_ifaces_container.winfo_children():
+            w.destroy()
+
+        if not self.asset_data['net_interfaces']:
+            ctk.CTkLabel(self.net_ifaces_container, text="Nenhum adaptador de rede essencial detectado.", font=("Segoe UI", 11), text_color=CLR_TEXT_MUTED).pack(anchor="w", padx=5, pady=10)
+            return
+
+        for iface in self.asset_data['net_interfaces']:
+            row = ctk.CTkFrame(self.net_ifaces_container, fg_color="#0F131D", corner_radius=6, border_color="#1E2638", border_width=1)
+            row.pack(fill="x", pady=4)
+
+            top = ctk.CTkFrame(row, fg_color="transparent")
+            top.pack(fill="x", padx=10, pady=(6, 2))
+
+            status_icon = "🟢" if iface['is_up'] else "⚪"
+            category_title = iface.get('category', iface['name'])
+            ctk.CTkLabel(top, text=f"{status_icon} {category_title} — {iface['name']}", font=("Segoe UI", 12, "bold"), text_color=CLR_TEXT_PRIMARY).pack(side="left")
+            conn_status = "Conectado" if iface['is_up'] else "Desconectado"
+            ctk.CTkLabel(top, text=f"Velocidade: {iface['speed']} • {conn_status}", font=("Consolas", 10), text_color=CLR_TEXT_MUTED).pack(side="right")
+
+            sub = ctk.CTkFrame(row, fg_color="transparent")
+            sub.pack(fill="x", padx=10, pady=(0, 6))
+            ctk.CTkLabel(sub, text=f"IPv4: {iface['ipv4']}", font=("Consolas", 11, "bold"), text_color=CLR_ACCENT_BLUE).pack(side="left")
+            ctk.CTkLabel(sub, text=f"MAC: {iface['mac']}", font=("Consolas", 11), text_color=CLR_TEXT_MUTED).pack(side="right")
+
+    def refresh_network_interfaces(self):
+        self.speak("Re-escaneando adaptadores de rede físicos...")
+        def _worker():
+            ifaces = AssetCollector.get_filtered_network_interfaces()
+            def _apply():
+                if not self._closing and self.winfo_exists():
+                    self.asset_data["net_interfaces"] = ifaces
+                    self.render_network_interfaces()
+                    self.speak("Adaptadores de rede atualizados.")
+            try:
+                self.after(0, _apply)
+            except Exception:
+                pass
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _append_ping_line(self, text):
+        def _write():
+            if not self._closing and hasattr(self, "ping_output") and self.ping_output.winfo_exists():
+                self.ping_output.insert("end", text)
+                self.ping_output.see("end")
+        try:
+            if not self._closing and self.winfo_exists():
+                self.after(0, _write)
+        except Exception:
+            pass
+
     def start_ping_test(self):
         target = self.ping_entry.get().strip()
-        if not target:
+        if not target or target.startswith("-"):
+            messagebox.showwarning("Destino Inválido", "Informe um IP ou hostname válido (ex: 8.8.8.8 ou google.com).", parent=self)
             return
         self.ping_output.delete("1.0", "end")
         self.ping_output.insert("end", f"Disparando pacotes ICMP contra {target}...\n\n")
@@ -2604,19 +3010,19 @@ class ShorekeeperApp(ctk.CTk):
         def _worker():
             try:
                 proc = subprocess.Popen(
-                    ["ping", target, "-n", "4"],
+                    ["ping", "-n", "4", target],
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     text=True,
-                    encoding="cp1252",
+                    encoding=get_console_encoding(),
                     errors="replace",
-                    creationflags=subprocess.CREATE_NO_WINDOW
+                    creationflags=NO_WINDOW_FLAGS
                 )
                 for line in proc.stdout:
-                    self.ping_output.insert("end", line)
-                    self.ping_output.see("end")
+                    self._append_ping_line(line)
+                proc.wait()
             except Exception as e:
-                self.ping_output.insert("end", f"Erro: {e}\n")
+                self._append_ping_line(f"Erro: {e}\n")
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -2838,7 +3244,7 @@ class ShorekeeperApp(ctk.CTk):
 
     def set_tab_date_preset(self, which):
         now = datetime.now()
-        target = now if which == "today" else now.replace(day=now.day + 1)
+        target = now if which == "today" else (now + timedelta(days=1))
         self.tab_in_day.delete(0, "end"); self.tab_in_day.insert(0, target.strftime("%d"))
         self.tab_in_month.delete(0, "end"); self.tab_in_month.insert(0, target.strftime("%m"))
         self.tab_in_year.delete(0, "end"); self.tab_in_year.insert(0, target.strftime("%Y"))
@@ -2867,35 +3273,14 @@ class ShorekeeperApp(ctk.CTk):
             mn = int(self.tab_in_min.get().strip())
 
             target_dt = datetime(y, m, d, h, mn, 0)
-            now = datetime.now()
-            diff_sec = int((target_dt - now).total_seconds())
-
-            act = self.tab_opt_action.get()
-            server = self.tab_in_server.get().strip()
-            server_arg = f" /m \\\\{server.lstrip(r'\\')}" if server else ""
-            reason = self.tab_in_reason.get().strip()
-            reason_arg = f' /c "{reason}"' if reason else ""
-            force_arg = " /f" if self.tab_opt_force.get() == 1 else ""
-
-            if "Cancelar" in act:
-                cmd = f"shutdown /a{server_arg}"
-                self.tab_lbl_diff.configure(text="Comando de cancelamento selecionado", text_color=CLR_TEXT_MUTED)
-            else:
-                flag = "/r" if "Reiniciar" in act else "/s"
-                if diff_sec < 0:
-                    self.tab_lbl_diff.configure(text="Data no passado! Ajustando para 0s", text_color=CLR_DANGER)
-                    diff_sec = 0
-                else:
-                    hrs = diff_sec // 3600
-                    mins = (diff_sec % 3600) // 60
-                    secs = diff_sec % 60
-                    self.tab_lbl_diff.configure(
-                        text=f"Faltam {hrs}h {mins}m {secs}s  (Total: {diff_sec} segundos)",
-                        text_color=CLR_SUCCESS
-                    )
-
-                cmd = f"shutdown {flag}{force_arg}{server_arg} /t {diff_sec}{reason_arg}"
-
+            cmd, _, status_text, status_color = build_shutdown_command(
+                self.tab_opt_action.get(),
+                target_dt,
+                server=self.tab_in_server.get(),
+                reason=self.tab_in_reason.get(),
+                force=(self.tab_opt_force.get() == 1),
+            )
+            self.tab_lbl_diff.configure(text=status_text, text_color=status_color)
             self.tab_cmd_output.delete(0, "end")
             self.tab_cmd_output.insert(0, cmd)
         except Exception:
@@ -2911,8 +3296,7 @@ class ShorekeeperApp(ctk.CTk):
             messagebox.showinfo("Comando Copiado", f"Comando pronto copiado:\n\n{cmd}", parent=self)
 
     def copy_tab_abort_command(self):
-        server = self.tab_in_server.get().strip()
-        cmd = f"shutdown /a /m \\\\{server.lstrip(r'\\')}" if server else "shutdown /a"
+        cmd = build_shutdown_abort_command(self.tab_in_server.get())
         self.clipboard_clear()
         self.clipboard_append(cmd)
         self.update()
@@ -2924,39 +3308,30 @@ class ShorekeeperApp(ctk.CTk):
         if not cmd:
             return
         if messagebox.askyesno("Executar Localmente", f"Deseja executar este comando localmente neste ativo?\n\n{cmd}", parent=self):
-            silent_run(cmd)
-            self.speak("Comando executado localmente.")
-            messagebox.showinfo("Executado", "Comando enviado ao sistema operacional.", parent=self)
+            res = silent_run(cmd)
+            if res is None:
+                messagebox.showerror("Erro", "Falha ao invocar o comando shutdown.", parent=self)
+            elif res.returncode != 0:
+                detail = (res.stderr or res.stdout or "").strip()
+                messagebox.showwarning(
+                    "Aviso do Sistema",
+                    f"O comando retornou código {res.returncode}.\n{detail}",
+                    parent=self
+                )
+            else:
+                self.speak("Comando executado localmente.")
+                messagebox.showinfo("Executado", "Comando enviado ao sistema operacional.", parent=self)
 
     def schedule_shutdown_seconds(self, secs, label):
         silent_run("shutdown /a")
-        silent_run(f"shutdown /s /t {int(secs)} /c \"Desligamento agendado via Shorekeeper\"")
-        self.active_shutdown_time = time.time() + secs
-        self.lbl_shutdown_status.configure(text=f"Ativo programado para desligar em {label}.", text_color=CLR_WARNING)
-        self.speak(f"Protocolo de desligamento iniciado para daqui a {label}.")
-
-    def schedule_custom_time(self):
-        try:
-            h = int(self.entry_hour.get())
-            m = int(self.entry_min.get())
-            now = datetime.now()
-            target = now.replace(hour=h, minute=m, second=0, microsecond=0)
-            if target <= now:
-                target = target.replace(day=now.day + 1)
-
-            diff_sec = int((target - now).total_seconds())
-            mode = self.power_mode_combo.get()
-            flag = "/r" if mode == "Reiniciar" else "/s"
-
-            silent_run("shutdown /a")
-            silent_run(f"shutdown {flag} /t {diff_sec} /c \"Agendamento Shorekeeper\"")
-            self.active_shutdown_time = time.time() + diff_sec
-
-            hora_format = target.strftime("%d/%m/%Y às %H:%M")
-            self.lbl_shutdown_status.configure(text=f"{mode} agendado para {hora_format}.", text_color=CLR_WARNING)
-            self.speak(f"Agendamento confirmado: {mode} às {hora_format}.")
-        except Exception as e:
-            messagebox.showerror("Erro de Formato", f"Informe horas (0-23) e minutos (0-59) válidos.\n{e}", parent=self)
+        res = silent_run(f"shutdown /s /t {int(secs)} /c \"Desligamento agendado via Shorekeeper\"")
+        if res and res.returncode == 0:
+            self.active_shutdown_time = time.time() + secs
+            self.lbl_shutdown_status.configure(text=f"Ativo programado para desligar em {label}.", text_color=CLR_WARNING)
+            self.speak(f"Protocolo de desligamento iniciado para daqui a {label}.")
+        else:
+            detail = (res.stderr or res.stdout or "").strip() if res else "Falha ao executar shutdown."
+            messagebox.showwarning("Agendamento não aplicado", f"Não foi possível agendar o desligamento:\n{detail}", parent=self)
 
     def cancel_scheduled_shutdown(self):
         silent_run("shutdown /a")
@@ -2968,6 +3343,8 @@ class ShorekeeperApp(ctk.CTk):
     # TELEMETRIA EM TEMPO REAL & REAÇÕES DA SHOREKEEPER
     # --------------------------------------------------------------------------
     def update_telemetry_loop(self):
+        if self._closing or not self.winfo_exists():
+            return
         try:
             # 1. CPU
             cpu = psutil.cpu_percent(interval=None)
@@ -2998,7 +3375,22 @@ class ShorekeeperApp(ctk.CTk):
             uptime_str = str(uptime_delta).split('.')[0]
             self.lbl_uptime_banner.configure(text=f"Uptime do Ativo: {uptime_str}")
 
-            # 5. Monitor de Alerta Proativo Shorekeeper
+            # 5. Contagem regressiva ao vivo de desligamento agendado
+            if self.active_shutdown_time is not None:
+                rem = int(self.active_shutdown_time - time.time())
+                if rem > 0:
+                    rh = rem // 3600
+                    rm = (rem % 3600) // 60
+                    rs = rem % 60
+                    self.lbl_shutdown_status.configure(
+                        text=f"Desligamento agendado em andamento — Restam {rh:02d}:{rm:02d}:{rs:02d}",
+                        text_color=CLR_WARNING
+                    )
+                else:
+                    self.active_shutdown_time = None
+                    self.lbl_shutdown_status.configure(text="Executando desligamento agendado...", text_color=CLR_DANGER)
+
+            # 6. Monitor de Alerta Proativo Shorekeeper
             if cpu > 90:
                 self.status_badge.configure(text="ALERTA // CPU ALTA", text_color=CLR_DANGER)
             elif mem.percent > 90:
@@ -3083,22 +3475,37 @@ class ShorekeeperApp(ctk.CTk):
                         pass
 
             else:
-                # Padrão: Geração em PDF de alta qualidade visual
-                success, msg, final_path = AssetCollector.generate_pdf_report(save_path)
-                if success:
-                    self.speak(f"Ficha técnica do ativo exportada em PDF:\n{os.path.basename(final_path)}")
-                    if messagebox.askyesno("PDF Gerado com Sucesso", f"Ficha técnica do ativo em PDF gerada com sucesso!\n\nArquivo:\n{final_path}\n\nDeseja abrir o documento PDF agora?", parent=self):
-                        try:
-                            os.startfile(final_path)
-                        except Exception:
-                            pass
-                else:
-                    messagebox.showinfo("Exportação Concluída", msg, parent=self)
-                    if messagebox.askyesno("Visualizar Arquivo", "Deseja abrir o documento gerado agora?", parent=self):
-                        try:
-                            os.startfile(final_path)
-                        except Exception:
-                            pass
+                # Padrão: Geração em PDF de alta qualidade visual em background para não travar a interface
+                self.speak("Gerando ficha técnica em PDF... Aguarde alguns instantes.")
+
+                def _pdf_worker():
+                    success, msg, final_path = AssetCollector.generate_pdf_report(save_path)
+
+                    def _on_pdf_done():
+                        if self._closing or not self.winfo_exists():
+                            return
+                        if success:
+                            self.speak(f"Ficha técnica do ativo exportada em PDF:\n{os.path.basename(final_path)}")
+                            if messagebox.askyesno("PDF Gerado com Sucesso", f"Ficha técnica do ativo em PDF gerada com sucesso!\n\nArquivo:\n{final_path}\n\nDeseja abrir o documento PDF agora?", parent=self):
+                                try:
+                                    os.startfile(final_path)
+                                except Exception:
+                                    pass
+                        else:
+                            self.speak("Exportação concluída em formato HTML alternativo.")
+                            messagebox.showinfo("Exportação Concluída", msg, parent=self)
+                            if messagebox.askyesno("Visualizar Arquivo", "Deseja abrir o documento gerado agora?", parent=self):
+                                try:
+                                    os.startfile(final_path)
+                                except Exception:
+                                    pass
+
+                    try:
+                        self.after(0, _on_pdf_done)
+                    except Exception:
+                        pass
+
+                threading.Thread(target=_pdf_worker, daemon=True).start()
 
         except Exception as e:
             messagebox.showerror("Erro de Exportação", f"Falha ao exportar ficha do ativo:\n{e}", parent=self)
@@ -3120,16 +3527,54 @@ class ShorekeeperApp(ctk.CTk):
             if tag and tag != "Consultando via Admin...":
                 self.asset_data["serial_number"] = tag
                 def _update():
-                    if hasattr(self, 'lbl_tag_display') and self.lbl_tag_display.winfo_exists():
+                    if not self._closing and hasattr(self, 'lbl_tag_display') and self.lbl_tag_display.winfo_exists():
                         self.lbl_tag_display.configure(text=tag)
-                self.after(0, _update)
+                try:
+                    if not self._closing and self.winfo_exists():
+                        self.after(0, _update)
+                except Exception:
+                    pass
         threading.Thread(target=_worker, daemon=True).start()
 
 
 # ==============================================================================
-# 5. PONTO DE ENTRADA DA APLICAÇÃO
+# 5. PONTO DE ENTRADA DA APLICAÇÃO & LOG DE FALHAS PORTÁTIL
 # ==============================================================================
 
+def _write_crash_log(exc_text):
+    log_dir = os.path.join(os.environ.get("LOCALAPPDATA", tempfile.gettempdir()), "ShorekeeperAssetControl")
+    try:
+        os.makedirs(log_dir, exist_ok=True)
+        log_file = os.path.join(log_dir, "crash.log")
+    except Exception:
+        log_file = os.path.join(tempfile.gettempdir(), "shorekeeper_crash.log")
+    try:
+        with open(log_file, "a", encoding="utf-8") as f:
+            f.write(f"\n[{datetime.now().isoformat()}]\n{exc_text}\n")
+        return log_file
+    except Exception:
+        return None
+
+
+def main():
+    try:
+        app = ShorekeeperApp()
+        app.mainloop()
+    except Exception:
+        err_tb = traceback.format_exc()
+        log_path = _write_crash_log(err_tb)
+        msg = f"Ocorreu um erro inesperado ao iniciar o Shorekeeper Asset Control.\n\n{err_tb.splitlines()[-1]}"
+        if log_path:
+            msg += f"\n\nDetalhes salvos em:\n{log_path}"
+        try:
+            root = tk.Tk()
+            root.withdraw()
+            messagebox.showerror("Shorekeeper — Erro de Inicialização", msg)
+            root.destroy()
+        except Exception:
+            print(msg, file=sys.stderr)
+        sys.exit(1)
+
+
 if __name__ == "__main__":
-    app = ShorekeeperApp()
-    app.mainloop()
+    main()

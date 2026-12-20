@@ -62,50 +62,33 @@ O **Shorekeeper Asset Control** (`shorekeeper-asset-control`) é uma suíte desk
 ## 📋 Requisitos
 
 - **Sistema Operacional**: Windows 10 ou Windows 11 (64-bit)
-- **Python**: 3.10 ou superior
-- **Navegador (opcional para PDF nativo)**: Microsoft Edge (pré-instalado no Windows) ou Google Chrome
+- **Execução Portátil (`ShorekeeperAssetControl.exe`)**: **Nenhum requisito externo** — funciona diretamente em qualquer máquina Windows sem Python instalado
+- **Desenvolvimento / Recompilação**: Python **3.10 ou superior** (apenas se quiser editar o código-fonte e gerar um novo `.exe`)
+- **Navegador (opcional para PDF nativo)**: Microsoft Edge (pré-instalado no Windows), Google Chrome ou Brave (com fallback automático para HTML)
 
 ---
 
-## ⚙️ Instalação
+## 🚀 Como Usar em Qualquer Máquina
 
-1. **Clone o repositório:**
-   ```powershell
-   git clone https://github.com/emersonfpf/Shorekeeper-Asset-Control.git
-   cd Shorekeeper-Asset-Control
-   ```
-
-2. **Crie e ative um ambiente virtual (recomendado):**
-   ```powershell
-   python -m venv .venv
-   .\.venv\Scripts\Activate.ps1
-   ```
-
-3. **Instale as dependências:**
-   ```powershell
-   pip install -r requirements.txt
-   ```
-
----
-
-## 🚀 Como Iniciar
-
-### Opção 1: Inicialização 100% Silenciosa (Sem janelas de CMD) ⭐ Recomendado
+### Uso Direto (Executável Único) ⭐ Recomendado
 Dê dois cliques em:
 ```text
-IniciarShorekeeper.vbs
+ShorekeeperAssetControl.exe
 ```
-Inicia a aplicação instantaneamente sem abrir prompt de comando, com a janela centralizada na tela.
+O arquivo já contém o Python, todas as bibliotecas (`customtkinter`, `Pillow`, `psutil`), o ícone, a arte `Shorekeeper.png` e o assistente `Shorekeeper.ps1`. Para usar em outra estação, basta copiar apenas o `ShorekeeperAssetControl.exe` (via pendrive ou rede) e executar — sem instalação e sem abrir janela de CMD.
 
-### Opção 2: Inicializador com Verificação Automática de Dependências
-Dê dois cliques em:
+### Recompilar após Alterações no Código
+Em uma máquina com Python 3.10+, dê dois cliques em:
 ```text
-IniciarShorekeeper.bat
+ConstruirPortatil.bat
 ```
-Valida/instala os pacotes necessários (`customtkinter`, `Pillow`, `psutil`), dispara a interface via `pythonw.exe` e fecha o terminal automaticamente.
+Ele cria um ambiente limpo, recompila o `ShorekeeperAssetControl.exe` diretamente na raiz do projeto e limpa os temporários de build automaticamente.
 
-### Opção 3: Linha de Comando
+### Execução via Código-Fonte (Desenvolvimento)
 ```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
 .\.venv\Scripts\pythonw.exe main.py
 ```
 
@@ -115,15 +98,16 @@ Valida/instala os pacotes necessários (`customtkinter`, `Pillow`, `psutil`), di
 
 ```text
 shorekeeper-asset-control/
-├── main.py                  # Aplicação principal (UI, telemetria, PDF, rede, armazenamento e agendador)
-├── Shorekeeper.ps1          # Assistente complementar WPF em PowerShell (instalação de utilitários via Ninite)
-├── IniciarShorekeeper.vbs   # Inicializador 100% silencioso (sem abrir janela de CMD)
-├── IniciarShorekeeper.bat   # Inicializador com verificação automática de dependências
-├── Shorekeeper.png          # Arte da assistente exibida na barra lateral
-├── requirements.txt         # Dependências Python
-├── .gitignore               # Regras para ignorar ambientes virtuais, caches e relatórios gerados
-├── LICENSE                  # Licença MIT
-└── README.md                # Documentação do projeto
+├── ShorekeeperAssetControl.exe  # Executável único portátil (pronto para uso em qualquer Windows)
+├── main.py                      # Código-fonte principal (UI, telemetria, PDF, rede, armazenamento e agendador)
+├── Shorekeeper.ps1              # Código-fonte do assistente complementar WPF/Ninite (embutido no .exe)
+├── Shorekeeper.png              # Arte da assistente exibida na barra lateral (embutida no .exe)
+├── Shorekeeper.ico              # Ícone multi-resolução da aplicação (embutido no .exe)
+├── ConstruirPortatil.bat        # Script para recompilar o executável único na raiz
+├── requirements.txt             # Dependências Python para desenvolvimento/build
+├── .gitignore                   # Regras de arquivos ignorados pelo Git
+├── LICENSE                      # Licença MIT
+└── README.md                    # Documentação do projeto
 ```
 
 ---

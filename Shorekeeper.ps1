@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
 Assistente de Serviços Shorekeeper
 Author: Antigravity
@@ -9,9 +9,19 @@ Date: 2025-12-16
 $currentUser = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = New-Object Security.Principal.WindowsPrincipal($currentUser)
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    Start-Process -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`"" -Verb RunAs
+    try {
+        Start-Process -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`"" -Verb RunAs -ErrorAction Stop
+    }
+    catch {
+        # Usuario cancelou UAC ou politica bloqueou elevacao
+    }
     Exit
 }
+
+# --- Enforce TLS 1.2+ for HTTPS downloads on all Windows 10/11 builds ---
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+} catch {}
 
 # --- Load WPF Assemblies ---
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Drawing, System.Windows.Forms
@@ -19,6 +29,11 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, Sys
 # --- Path to Shorekeeper Image ---
 $ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Definition
 $ShorekeeperImg = Join-Path $ScriptPath "Shorekeeper.png"
+
+# --- Category Labels (encoding-safe across PowerShell 5.1 & 7+) ---
+$CatSeguranca = "Seguran$([char]0x00E7)a"
+$CatComunicacao = "Comunica$([char]0x00E7)$([char]0x00E3)o"
+$CatMidia = "M$([char]0x00ED)dia"
 
 # --- Data Source (Ninite Apps) ---
 $NiniteApps = @(
@@ -29,19 +44,19 @@ $NiniteApps = @(
     @{ Name = "Opera"; ID = "opera"; Domain = "opera.com"; Category = "Navegadores" },
     @{ Name = "Brave"; ID = "brave"; Domain = "brave.com"; Category = "Navegadores" },
     # Security
-    @{ Name = "Malwarebytes"; ID = "malwarebytes"; Domain = "malwarebytes.com"; Category = "Seguran&#231;a" },
-    @{ Name = "Avast"; ID = "avast"; Domain = "avast.com"; Category = "Seguran&#231;a" },
-    @{ Name = "AVG"; ID = "avg"; Domain = "avg.com"; Category = "Seguran&#231;a" },
-    @{ Name = "Spybot 2"; ID = "spybot2"; Domain = "safer-networking.org"; Category = "Seguran&#231;a" },
-    @{ Name = "Avira"; ID = "avira"; Domain = "avira.com"; Category = "Seguran&#231;a" },
-    @{ Name = "SUPERAntiSpyware"; ID = "super"; Domain = "superantispyware.com"; Category = "Seguran&#231;a" },
+    @{ Name = "Malwarebytes"; ID = "malwarebytes"; Domain = "malwarebytes.com"; Category = $CatSeguranca },
+    @{ Name = "Avast"; ID = "avast"; Domain = "avast.com"; Category = $CatSeguranca },
+    @{ Name = "AVG"; ID = "avg"; Domain = "avg.com"; Category = $CatSeguranca },
+    @{ Name = "Spybot 2"; ID = "spybot2"; Domain = "safer-networking.org"; Category = $CatSeguranca },
+    @{ Name = "Avira"; ID = "avira"; Domain = "avira.com"; Category = $CatSeguranca },
+    @{ Name = "SUPERAntiSpyware"; ID = "super"; Domain = "superantispyware.com"; Category = $CatSeguranca },
     # Messaging
-    @{ Name = "Zoom"; ID = "zoom"; Domain = "zoom.us"; Category = "Comunica&#231;&#227;o" },
-    @{ Name = "Discord"; ID = "discord"; Domain = "discord.com"; Category = "Comunica&#231;&#227;o" },
-    @{ Name = "Teams"; ID = "teams"; Domain = "microsoft.com"; Category = "Comunica&#231;&#227;o" },
-    @{ Name = "Pidgin"; ID = "pidgin"; Domain = "pidgin.im"; Category = "Comunica&#231;&#227;o" },
-    @{ Name = "Thunderbird"; ID = "thunderbird"; Domain = "thunderbird.net"; Category = "Comunica&#231;&#227;o" },
-    @{ Name = "Trillian"; ID = "trillian"; Domain = "trillian.im"; Category = "Comunica&#231;&#227;o" },
+    @{ Name = "Zoom"; ID = "zoom"; Domain = "zoom.us"; Category = $CatComunicacao },
+    @{ Name = "Discord"; ID = "discord"; Domain = "discord.com"; Category = $CatComunicacao },
+    @{ Name = "Teams"; ID = "teams"; Domain = "microsoft.com"; Category = $CatComunicacao },
+    @{ Name = "Pidgin"; ID = "pidgin"; Domain = "pidgin.im"; Category = $CatComunicacao },
+    @{ Name = "Thunderbird"; ID = "thunderbird"; Domain = "thunderbird.net"; Category = $CatComunicacao },
+    @{ Name = "Trillian"; ID = "trillian"; Domain = "trillian.im"; Category = $CatComunicacao },
     # Storage
     @{ Name = "Dropbox"; ID = "dropbox"; Domain = "dropbox.com"; Category = "Storage" },
     @{ Name = "Google Drive"; ID = "googledrive"; Domain = "google.com"; Category = "Storage" },
@@ -52,19 +67,19 @@ $NiniteApps = @(
     @{ Name = "WinRAR"; ID = "winrar"; Domain = "rarlab.com"; Category = "Tools" },
     @{ Name = "PeaZip"; ID = "peazip"; Domain = "peazip.github.io"; Category = "Tools" },
     # Media
-    @{ Name = "VLC"; ID = "vlc"; Domain = "videolan.org"; Category = "M&#237;dia" },
-    @{ Name = "Spotify"; ID = "spotify"; Domain = "spotify.com"; Category = "M&#237;dia" },
-    @{ Name = "iTunes"; ID = "itunes"; Domain = "apple.com"; Category = "M&#237;dia" },
-    @{ Name = "AIMP"; ID = "aimp"; Domain = "aimp.ru"; Category = "M&#237;dia" },
-    @{ Name = "foobar2000"; ID = "foobar"; Domain = "foobar2000.org"; Category = "M&#237;dia" },
-    @{ Name = "Winamp"; ID = "winamp"; Domain = "winamp.com"; Category = "M&#237;dia" },
-    @{ Name = "MusicBee"; ID = "musicbee"; Domain = "getmusicbee.com"; Category = "M&#237;dia" },
-    @{ Name = "Audacity"; ID = "audacity"; Domain = "audacityteam.org"; Category = "M&#237;dia" },
-    @{ Name = "K-Lite Codecs"; ID = "klitecodecs"; Domain = "codecguide.com"; Category = "M&#237;dia" },
-    @{ Name = "GOM"; ID = "gom"; Domain = "gomlab.com"; Category = "M&#237;dia" },
-    @{ Name = "CCCP"; ID = "cccp"; Domain = "cccp-project.net"; Category = "M&#237;dia" },
-    @{ Name = "MediaMonkey"; ID = "mediamonkey"; Domain = "mediamonkey.com"; Category = "M&#237;dia" },
-    @{ Name = "HandBrake"; ID = "handbrake"; Domain = "handbrake.fr"; Category = "M&#237;dia" },
+    @{ Name = "VLC"; ID = "vlc"; Domain = "videolan.org"; Category = $CatMidia },
+    @{ Name = "Spotify"; ID = "spotify"; Domain = "spotify.com"; Category = $CatMidia },
+    @{ Name = "iTunes"; ID = "itunes"; Domain = "apple.com"; Category = $CatMidia },
+    @{ Name = "AIMP"; ID = "aimp"; Domain = "aimp.ru"; Category = $CatMidia },
+    @{ Name = "foobar2000"; ID = "foobar"; Domain = "foobar2000.org"; Category = $CatMidia },
+    @{ Name = "Winamp"; ID = "winamp"; Domain = "winamp.com"; Category = $CatMidia },
+    @{ Name = "MusicBee"; ID = "musicbee"; Domain = "getmusicbee.com"; Category = $CatMidia },
+    @{ Name = "Audacity"; ID = "audacity"; Domain = "audacityteam.org"; Category = $CatMidia },
+    @{ Name = "K-Lite Codecs"; ID = "klitecodecs"; Domain = "codecguide.com"; Category = $CatMidia },
+    @{ Name = "GOM"; ID = "gom"; Domain = "gomlab.com"; Category = $CatMidia },
+    @{ Name = "CCCP"; ID = "cccp"; Domain = "cccp-project.net"; Category = $CatMidia },
+    @{ Name = "MediaMonkey"; ID = "mediamonkey"; Domain = "mediamonkey.com"; Category = $CatMidia },
+    @{ Name = "HandBrake"; ID = "handbrake"; Domain = "handbrake.fr"; Category = $CatMidia },
     # Imaging
     @{ Name = "Krita"; ID = "krita"; Domain = "krita.org"; Category = "Imagem" },
     @{ Name = "Blender"; ID = "blender"; Domain = "blender.org"; Category = "Imagem" },
@@ -123,7 +138,7 @@ foreach ($app in $NiniteApps) {
 [xml]$xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Shorekeeper System Assistant" Height="800" Width="1280"
+        Title="Shorekeeper System Assistant" Height="700" Width="1140"
         WindowStartupLocation="CenterScreen" ResizeMode="CanResize"
         Background="#0F1014" Foreground="White" FontFamily="Segoe UI">
     
@@ -287,7 +302,7 @@ foreach ($app in $NiniteApps) {
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
                             <TextBox Name="txtSearch" Height="35" Background="#14161C" Foreground="White" BorderBrush="#304060" Padding="10,8" FontSize="14" />
-                            <TextBlock IsHitTestVisible="False" Text="Search database..." Margin="12,8,0,0" Foreground="#405060" FontStyle="Italic"/>
+                            <TextBlock Name="txtSearchPlaceholder" IsHitTestVisible="False" Text="Search database..." Margin="12,8,0,0" Foreground="#405060" FontStyle="Italic"/>
                         </Grid>
 
                         <ListBox Name="lstNiniteApps" Grid.Row="1" Background="Transparent" BorderThickness="0" 
@@ -364,7 +379,7 @@ foreach ($app in $NiniteApps) {
                 <!-- Dialogue Box -->
                 <Border Grid.Row="1" Margin="20" Background="#14161E" BorderBrush="#304060" BorderThickness="1" CornerRadius="0,15,0,15" Padding="20">
                     <StackPanel>
-                        <TextBlock Text="SHOREKEEPER" FontSize="12" FontWeight="Bold" Foreground="#4080FF" LetterSpacing="2" Margin="0,0,0,10"/>
+                        <TextBlock Text="SHOREKEEPER" FontSize="12" FontWeight="Bold" Foreground="#4080FF" Margin="0,0,0,10"/>
                         <TextBlock Name="txtDialogue" Text="Systems online. Awaiting your command, Rover." 
                                    FontSize="15" TextWrapping="Wrap" LineHeight="22" Foreground="White" FontFamily="Segoe UI"/>
                     </StackPanel>
@@ -383,19 +398,30 @@ foreach ($app in $NiniteApps) {
 $reader = (New-Object System.Xml.XmlNodeReader $xaml)
 $window = [Windows.Markup.XamlReader]::Load($reader)
 
+# Clamp window dimensions to the current screen work area (e.g. 1366x768 laptops)
+$workArea = [System.Windows.SystemParameters]::WorkArea
+if ($window.Width -gt ($workArea.Width * 0.94)) { $window.Width = [Math]::Floor($workArea.Width * 0.94) }
+if ($window.Height -gt ($workArea.Height * 0.92)) { $window.Height = [Math]::Floor($workArea.Height * 0.92) }
+
 # --- Find Controls ---
 $txtDialogue = $window.FindName("txtDialogue")
 $imgShorekeeper = $window.FindName("imgShorekeeper")
+$txtSearchPlaceholder = $window.FindName("txtSearchPlaceholder")
 
 # Image Logic
 if (Test-Path $ShorekeeperImg) {
-    # Load bitmap to avoid locking file
-    $bmp = New-Object System.Windows.Media.Imaging.BitmapImage
-    $bmp.BeginInit()
-    $bmp.UriSource = $ShorekeeperImg
-    $bmp.CacheOption = "OnLoad"
-    $bmp.EndInit()
-    $imgShorekeeper.Source = $bmp
+    try {
+        # Load bitmap to avoid locking file
+        $bmp = New-Object System.Windows.Media.Imaging.BitmapImage
+        $bmp.BeginInit()
+        $bmp.UriSource = New-Object System.Uri($ShorekeeperImg)
+        $bmp.CacheOption = "OnLoad"
+        $bmp.EndInit()
+        $imgShorekeeper.Source = $bmp
+    }
+    catch {
+        $txtDialogue.Text = "Warning: Failed to load Shorekeeper image."
+    }
 }
 else {
     $txtDialogue.Text = "Warning: Shorekeeper visual module not found. Path: $ShorekeeperImg"
@@ -431,6 +457,14 @@ function Speak($msg) {
 # Search
 $txtSearch.Add_TextChanged({
         $filterText = $txtSearch.Text.Trim()
+        if ($txtSearchPlaceholder) {
+            if ([string]::IsNullOrEmpty($txtSearch.Text)) {
+                $txtSearchPlaceholder.Visibility = [System.Windows.Visibility]::Visible
+            }
+            else {
+                $txtSearchPlaceholder.Visibility = [System.Windows.Visibility]::Collapsed
+            }
+        }
         if ([string]::IsNullOrWhiteSpace($filterText)) {
             $AppView.Filter = $null
             Speak "Showing complete repository."
@@ -448,8 +482,13 @@ $txtSearch.Add_TextChanged({
 # Tasks
 $btnUpdate.Add_Click({
         Speak "Connecting to Windows Uplink... Initiating silent background scan. I will monitor the process."
-        Start-Process "usoclient" -ArgumentList "StartScan"
-        Start-Process "usoclient" -ArgumentList "StartInstall"
+        try {
+            Start-Process "usoclient" -ArgumentList "StartScan" -ErrorAction Stop
+            Start-Process "usoclient" -ArgumentList "StartInstall" -ErrorAction SilentlyContinue
+        }
+        catch {
+            Start-Process "ms-settings:windowsupdate"
+        }
         Start-Sleep -Milliseconds 500
         Speak "Directives sent. The system will now update in the background. You may continue other tasks, Rover."
     })
@@ -458,8 +497,10 @@ $btnCleanup.Add_Click({
         Speak "Analyzing storage sectors for redundant data..."
         $StateFlagsPath = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches"
         $KeyNumber = "1337"
-        Get-ChildItem $StateFlagsPath | ForEach-Object {
-            New-ItemProperty -Path "$_.PSPath" -Name "StateFlags$KeyNumber" -Value 2 -PropertyType DWord -Force | Out-Null
+        if (Test-Path $StateFlagsPath) {
+            Get-ChildItem $StateFlagsPath | ForEach-Object {
+                New-ItemProperty -Path $_.PSPath -Name "StateFlags$KeyNumber" -Value 2 -PropertyType DWord -Force -ErrorAction SilentlyContinue | Out-Null
+            }
         }
         Start-Process "cleanmgr.exe" -ArgumentList "/sagerun:$KeyNumber"
         Speak "Cleanup initialization complete. Please approve the administrative prompts if they appear."
@@ -481,7 +522,7 @@ $btnTemp.Add_Click({
 
 # Install Ninite
 $btnInstallNinite.Add_Click({
-        $selected = $AppList | Where-Object { $_.IsChecked -eq $true }
+        $selected = @($AppList | Where-Object { $_.IsChecked -eq $true })
         if ($selected.Count -eq 0) {
             Speak "Select a package first. I cannot install nothing."
             return
@@ -489,9 +530,9 @@ $btnInstallNinite.Add_Click({
 
         Speak "Compiling installer for $($selected.Count) applications. Please wait..."
     
-        $ids = $selected.ID -join "-"
+        $ids = ($selected | ForEach-Object { $_.ID }) -join "-"
         $url = "https://ninite.com/$ids/ninite.exe"
-        $dest = "$env:TEMP\NiniteInstaller.exe"
+        $dest = Join-Path $env:TEMP "NiniteInstaller.exe"
     
         try {
             Invoke-WebRequest -Uri $url -OutFile $dest -UseBasicParsing
