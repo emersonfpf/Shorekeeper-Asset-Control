@@ -1,17 +1,21 @@
 """
 ================================================================================
   SHOREKEEPER ASSET CONTROL // IT ASSET VIEWER & DEVICE CONTROL CENTER
-  Versão: 3.0
+  Versão: 3.5
   Descrição: Central avançada de visualização de ativos de TI, telemetria em
-             tempo real, auditoria em PDF executivo, controle operacional do
-             dispositivo e manutenção do Windows.
+             tempo real, análise térmica & saúde (CPU/GPU/NVMe/WHEA), auditoria
+             em PDF executivo, controle operacional do dispositivo e manutenção.
 ================================================================================
 """
 
 import os
+import re
 import sys
+import json
 import html
+import mmap
 import uuid
+import struct
 import ctypes
 import shutil
 import subprocess
@@ -20,6 +24,7 @@ import time
 import math
 import socket
 import traceback
+import urllib.request
 from pathlib import Path
 from datetime import datetime, timedelta
 import platform
@@ -194,6 +199,25 @@ def is_admin():
     """Verifica se o processo atual possui privilégios de Administrador."""
     try:
         return ctypes.windll.shell32.IsUserAnAdmin() != 0
+    except Exception:
+        return False
+
+
+def relaunch_as_admin():
+    """Reinicia a aplicação (script Python ou executável PyInstaller) com elevação UAC."""
+    try:
+        if getattr(sys, "frozen", False):
+            exe = sys.executable
+            params = " ".join(f'"{a}"' for a in sys.argv[1:])
+        else:
+            exe = sys.executable
+            if exe.lower().endswith("python.exe"):
+                pyw = exe[:-10] + "pythonw.exe"
+                if os.path.isfile(pyw):
+                    exe = pyw
+            params = " ".join(f'"{a}"' for a in [os.path.abspath(__file__)] + sys.argv[1:])
+        ret = ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, params, get_app_dir(), 1)
+        return ret > 32
     except Exception:
         return False
 
@@ -776,6 +800,27 @@ class AssetCollector:
         for iface in d['net_interfaces']:
             lines.append(f"• [{iface.get('category', 'Rede')}] {iface['name']} (Status: {'Conectado' if iface['is_up'] else 'Desconectado'}): IPv4: {iface['ipv4']} | MAC: {iface['mac']} | Velocidade: {iface.get('speed', 'Auto')}")
 
+        # Seção 5: Saúde Térmica, Energia, Estabilidade & SMART
+        try:
+            gpu = ThermalAndHealthCollector.get_gpu_telemetry()
+            pwr = ThermalAndHealthCollector.get_power_plan_info()
+            whea = ThermalAndHealthCollector.get_whea_and_stability()
+            smart = ThermalAndHealthCollector.get_nvme_smart_health()
+            lines.extend([
+                "",
+                "--- SAÚDE TÉRMICA, ENERGIA & SMART ---",
+                f"Plano de Energia           : {pwr.get('name', 'N/A')} (CPU Mín {pwr.get('min_pct', '--')}% / Máx {pwr.get('max_pct', '--')}%)",
+                f"Estabilidade (24h)         : WHEA={whea.get('whea_24h', 0)} erro(s) | Kernel-Power 41={whea.get('kp41_24h', 0)}",
+            ])
+            if gpu and gpu.get("temp_c") is not None:
+                lines.append(f"Telemetria GPU             : {gpu['name']} | {gpu['temp_c']:.1f} °C | Fan {gpu.get('fan_pct', '--')}% | {gpu.get('power_w', '--')} W")
+            for sd in smart:
+                t_s = f"{sd['temp_c']} °C" if sd.get("temp_c") else "N/A"
+                w_s = f"{sd['wear_pct']}%" if sd.get("wear_pct") is not None else "N/A"
+                lines.append(f"• SMART {sd['name']} ({sd.get('media', 'Disk')} {sd.get('size_gb', 0)} GB): {sd.get('health', 'N/A')} | Temp {t_s} | Desgaste {w_s}")
+        except Exception:
+            pass
+
         lines.extend([
             "=" * 70,
             "Gerado por Shorekeeper Asset Control System.",
@@ -838,6 +883,42 @@ class AssetCollector:
             </tr>
             """)
         net_rendered = "\n".join(net_rows) if net_rows else "<tr><td colspan='6' style='text-align:center; color:#64748B;'>Nenhuma interface essencial detectada.</td></tr>"
+
+        # Seção 5: Saúde Térmica, Energia, WHEA & SMART/NVMe
+        try:
+            gpu_info = ThermalAndHealthCollector.get_gpu_telemetry()
+            pwr_info = ThermalAndHealthCollector.get_power_plan_info()
+            whea_info = ThermalAndHealthCollector.get_whea_and_stability()
+            smart_disks = ThermalAndHealthCollector.get_nvme_smart_health()
+        except Exception:
+            gpu_info, pwr_info, whea_info, smart_disks = None, {}, {"whea_24h": 0, "kp41_24h": 0}, []
+
+        gpu_summary = (
+            f"{gpu_info['name']} ({gpu_info['temp_c']:.0f} °C • Fan {gpu_info.get('fan_pct', '--')}% • {gpu_info.get('power_w', '--')} W)"
+            if gpu_info and gpu_info.get("temp_c") is not None else "N/A"
+        )
+        pwr_summary = f"{pwr_info.get('name', 'N/A')} (Mín {pwr_info.get('min_pct', '--')}% / Máx {pwr_info.get('max_pct', '--')}%)"
+        whea_ok = (whea_info.get("whea_24h", 0) == 0 and whea_info.get("kp41_24h", 0) == 0)
+        whea_pill = "pill-normal" if whea_ok else "pill-danger"
+        whea_text = f"Estável (WHEA: 0 • KP41: 0)" if whea_ok else f"Alertas 24h (WHEA: {whea_info.get('whea_24h', 0)} • KP41: {whea_info.get('kp41_24h', 0)})"
+
+        smart_rows = []
+        for sd in smart_disks:
+            h_ok = str(sd.get("health", "")).lower() == "healthy"
+            s_pill = "pill-normal" if h_ok else "pill-danger"
+            t_txt = f"{sd['temp_c']} °C" if sd.get("temp_c") else "N/A"
+            w_txt = f"{sd['wear_pct']}%" if sd.get("wear_pct") is not None else "N/A"
+            smart_rows.append(f"""
+            <tr>
+              <td style="font-weight:700; color:#0369A1;">{esc(sd.get('name', 'N/A'))}</td>
+              <td>{esc(sd.get('media', 'N/A'))}</td>
+              <td style="text-align:right;">{esc(sd.get('size_gb', 0))} GB</td>
+              <td style="text-align:center;">{esc(t_txt)}</td>
+              <td style="text-align:center;">{esc(w_txt)}</td>
+              <td style="text-align:center;"><span class="status-pill {s_pill}">{esc(sd.get('health', 'N/A'))}</span></td>
+            </tr>
+            """)
+        smart_rendered = "\n".join(smart_rows) if smart_rows else "<tr><td colspan='6' style='text-align:center; color:#64748B;'>Sensores SMART indisponíveis sem privilégios administrativos.</td></tr>"
 
         html_doc = f"""<!DOCTYPE html>
 <html lang="pt-BR">
@@ -1135,6 +1216,36 @@ class AssetCollector:
     </tbody>
   </table>
 
+  <!-- 5. Saúde Térmica, Estabilidade & SMART -->
+  <div class="section-header">5. SAÚDE TÉRMICA, ENERGIA, ESTABILIDADE & DISCOS FÍSICOS (SMART)</div>
+  <table class="doc-table">
+    <tr>
+      <td class="col-lbl">Plano de Energia</td>
+      <td class="col-val">{esc(pwr_summary)}</td>
+      <td class="col-lbl">Estabilidade (24h)</td>
+      <td class="col-val"><span class="status-pill {whea_pill}">{esc(whea_text)}</span></td>
+    </tr>
+    <tr>
+      <td class="col-lbl">Telemetria GPU</td>
+      <td class="col-val" colspan="3">{esc(gpu_summary)}</td>
+    </tr>
+  </table>
+  <table class="data-table">
+    <thead>
+      <tr>
+        <th style="width:36%;">Modelo do Disco Físico</th>
+        <th style="width:12%;">Tipo</th>
+        <th style="width:14%; text-align:right;">Capacidade</th>
+        <th style="width:12%; text-align:center;">Temperatura</th>
+        <th style="width:12%; text-align:center;">Desgaste</th>
+        <th style="width:14%; text-align:center;">Saúde SMART</th>
+      </tr>
+    </thead>
+    <tbody>
+      {smart_rendered}
+    </tbody>
+  </table>
+
   <!-- Rodapé -->
   <div class="doc-footer">
     <div class="footer-note">
@@ -1208,9 +1319,10 @@ class AssetCollector:
                     os.makedirs(out_dir, exist_ok=True)
 
                 html_uri = Path(temp_html).resolve().as_uri()
-                for headless_flag in ("--headless", "--headless=new"):
+                for headless_flag in ("--headless=new", "--headless"):
                     edge_args = [
                         browser_exe,
+                        "--do-not-de-elevate",
                         headless_flag,
                         "--disable-gpu",
                         f"--user-data-dir={temp_profile}",
@@ -1258,6 +1370,574 @@ class AssetCollector:
                     shutil.rmtree(temp_profile, ignore_errors=True)
             except Exception:
                 pass
+
+
+# ==============================================================================
+# 2.5. MOTOR DE ANÁLISE TÉRMICA, SAÚDE NVMe/SMART, ESTABILIDADE & REDE AVANÇADA
+# ==============================================================================
+
+class ThermalAndHealthCollector:
+    """Coleta sensores térmicos (CPU/GPU/NVMe), planos de energia, WHEA e processos vilões."""
+
+    POWER_PLANS = {
+        "balanced": ("381b4222-f694-41f0-9685-ff5bb260df2e", "Equilibrado"),
+        "high_perf": ("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c", "Alto Desempenho"),
+        "power_saver": ("a1841308-3541-4fab-bc81-f71556f20b4a", "Economia de Energia"),
+    }
+
+    @staticmethod
+    def _read_hwinfo_shm():
+        """Lê sensores de CPU/GPU via memória compartilhada oficial do HWiNFO64 se ativo."""
+        result = {"cpu_temp": None, "cpu_label": "", "gpu_temp": None, "gpu_name": "", "fans": []}
+        try:
+            hdr_map = mmap.mmap(-1, 44, tagname="Global\\HWiNFO_SENS_SM2", access=mmap.ACCESS_READ)
+            hdr = hdr_map.read(44)
+            hdr_map.close()
+            sig, _ver, _rev, _pt, off_s, sz_s, num_s, off_r, sz_r, num_r = struct.unpack("<4sIIqIIIIII", hdr)
+            if sig != b"HWiS" or num_r == 0 or sz_r < 316:
+                return result
+            total = max(off_s + sz_s * num_s, off_r + sz_r * num_r)
+            if total <= 44 or total > 16 * 1024 * 1024:
+                return result
+            full_map = mmap.mmap(-1, total, tagname="Global\\HWiNFO_SENS_SM2", access=mmap.ACCESS_READ)
+            buf = full_map.read(total)
+            full_map.close()
+
+            sensors = {}
+            for i in range(num_s):
+                base = off_s + i * sz_s
+                orig = buf[base + 8:base + 136].split(b"\x00", 1)[0].decode("latin-1", "replace")
+                user = buf[base + 136:base + 264].split(b"\x00", 1)[0].decode("latin-1", "replace")
+                sensors[i] = user or orig
+
+            for i in range(num_r):
+                base = off_r + i * sz_r
+                r_type, s_idx, _r_id = struct.unpack_from("<III", buf, base)
+                lbl_orig = buf[base + 12:base + 140].split(b"\x00", 1)[0].decode("latin-1", "replace")
+                lbl_user = buf[base + 140:base + 268].split(b"\x00", 1)[0].decode("latin-1", "replace")
+                val = struct.unpack_from("<d", buf, base + 284)[0]
+                label = lbl_user or lbl_orig
+                low = label.lower()
+                sname = sensors.get(s_idx, "")
+
+                if r_type == 1 and 5.0 < val < 125.0:
+                    if result["cpu_temp"] is None and any(k in low for k in ("tctl/tdie", "cpu package", "cpu (tctl", "core max", "package")):
+                        if "gpu" not in sname.lower():
+                            result["cpu_temp"] = round(val, 1)
+                            result["cpu_label"] = label
+                    elif result["gpu_temp"] is None and "gpu temperature" in low:
+                        result["gpu_temp"] = round(val, 1)
+                        result["gpu_name"] = sname
+                elif r_type == 3 and 100.0 < val < 12000.0:
+                    result["fans"].append((label, int(round(val))))
+        except Exception:
+            pass
+        return result
+
+    @classmethod
+    def get_cpu_temperature(cls):
+        """
+        Tenta ler temperatura da CPU de forma multi-fonte e segura:
+        1. HWiNFO64 Shared Memory (se aberto)
+        2. LibreHardwareMonitor / OpenHardwareMonitor WMI (se aberto)
+        3. ACPI Thermal Zone (notebooks e placas-mãe compatíveis)
+        """
+        # 1. HWiNFO64 Shared Memory
+        hw = cls._read_hwinfo_shm()
+        if hw["cpu_temp"] is not None:
+            return {"temp_c": hw["cpu_temp"], "source": "HWiNFO64", "label": hw["cpu_label"]}
+
+        # 2. LibreHardwareMonitor / OpenHardwareMonitor WMI
+        ps_lhm = (
+            "foreach ($ns in @('root\\LibreHardwareMonitor','root\\OpenHardwareMonitor')) { "
+            "  try { "
+            "    $s = Get-CimInstance -Namespace $ns -ClassName Sensor -ErrorAction Stop | "
+            "      Where-Object { $_.SensorType -eq 'Temperature' -and $_.Value -gt 5 -and $_.Value -lt 125 -and $_.Name -match 'Tctl|Tdie|Package|CPU Core|Core Average' } | "
+            "      Select-Object -First 1; "
+            "    if ($s) { Write-Output ($ns.Split('\\')[1] + '|' + $s.Name + '|' + [math]::Round($s.Value,1)); break } "
+            "  } catch {} "
+            "}"
+        )
+        out_lhm = run_powershell(ps_lhm, timeout=4)
+        if out_lhm and "|" in out_lhm:
+            parts = out_lhm.splitlines()[0].split("|")
+            if len(parts) >= 3:
+                try:
+                    return {"temp_c": float(parts[2].replace(",", ".")), "source": parts[0], "label": parts[1]}
+                except Exception:
+                    pass
+
+        # 3. ACPI Thermal Zone WMI (notebooks / placas compatíveis)
+        ps_acpi = (
+            "try { "
+            "  $z = Get-CimInstance -Namespace root\\WMI -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction Stop | "
+            "    Select-Object -First 1; "
+            "  if ($z -and $z.CurrentTemperature -gt 2732) { "
+            "    Write-Output ([math]::Round(($z.CurrentTemperature / 10.0) - 273.15, 1)) "
+            "  } "
+            "} catch {}"
+        )
+        out_acpi = run_powershell(ps_acpi, timeout=3)
+        if out_acpi:
+            try:
+                val = float(out_acpi.splitlines()[0].replace(",", "."))
+                if 5.0 < val < 120.0:
+                    return {"temp_c": val, "source": "ACPI/WMI", "label": "Zona Térmica ACPI"}
+            except Exception:
+                pass
+
+        return {"temp_c": None, "source": "Indisponível (Desktop sem HWiNFO/LHM)", "label": "Requer HWiNFO64 ou LHM"}
+
+    @classmethod
+    def get_gpu_telemetry(cls):
+        """Lê telemetria em tempo real da GPU (NVIDIA via nvidia-smi nativo, ou fallback HWiNFO)."""
+        if shutil.which("nvidia-smi"):
+            out = silent_check_output(
+                "nvidia-smi --query-gpu=name,temperature.gpu,fan.speed,power.draw,utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits",
+                timeout=4
+            )
+            if out:
+                first = out.splitlines()[0]
+                parts = [p.strip() for p in first.split(",")]
+                if len(parts) >= 7:
+                    def _f(v):
+                        try:
+                            return float(v)
+                        except Exception:
+                            return None
+                    return {
+                        "name": parts[0],
+                        "temp_c": _f(parts[1]),
+                        "fan_pct": _f(parts[2]),
+                        "power_w": _f(parts[3]),
+                        "util_pct": _f(parts[4]),
+                        "vram_used_mb": _f(parts[5]),
+                        "vram_total_mb": _f(parts[6]),
+                        "source": "NVIDIA-SMI",
+                    }
+
+        hw = cls._read_hwinfo_shm()
+        if hw["gpu_temp"] is not None:
+            return {
+                "name": hw["gpu_name"] or "GPU",
+                "temp_c": hw["gpu_temp"],
+                "fan_pct": None,
+                "power_w": None,
+                "util_pct": None,
+                "vram_used_mb": None,
+                "vram_total_mb": None,
+                "source": "HWiNFO64",
+            }
+        return None
+
+    @classmethod
+    def get_nvme_smart_health(cls):
+        """Lê saúde física, temperatura e desgaste (Wear %) dos discos SSD/NVMe/HDD via Windows Storage."""
+        ps = (
+            "$items = @(Get-PhysicalDisk -ErrorAction SilentlyContinue | ForEach-Object { "
+            "  $rel = $_ | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue; "
+            "  [PSCustomObject]@{ "
+            "    name = $_.FriendlyName; "
+            "    media = [string]$_.MediaType; "
+            "    health = [string]$_.HealthStatus; "
+            "    size_gb = [math]::Round($_.Size / 1GB, 0); "
+            "    temp_c = if ($rel -and $rel.Temperature -gt 0) { [int]$rel.Temperature } else { $null }; "
+            "    wear_pct = if ($rel -and $null -ne $rel.Wear) { [int]$rel.Wear } else { $null }; "
+            "    hours = if ($rel -and $rel.PowerOnHours -gt 0) { [int]$rel.PowerOnHours } else { $null } "
+            "  } "
+            "}); "
+            "if ($items.Count -gt 0) { ConvertTo-Json -InputObject $items -Compress }"
+        )
+        out = run_powershell(ps, timeout=6)
+        if not out:
+            return []
+        try:
+            parsed = json.loads(out)
+            return parsed if isinstance(parsed, list) else [parsed]
+        except Exception:
+            return []
+
+    @classmethod
+    def get_power_plan_info(cls):
+        """Lê o plano de energia ativo e os percentuais Mínimo/Máximo da CPU."""
+        info = {"guid": "", "name": "Desconhecido", "min_pct": None, "max_pct": None}
+        out = silent_check_output("powercfg /getactivescheme", timeout=3)
+        if out:
+            m_guid = re.search(r"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})", out)
+            m_name = re.search(r"\(([^)]+)\)", out)
+            if m_guid:
+                info["guid"] = m_guid.group(1).lower()
+            if m_name:
+                info["name"] = m_name.group(1).strip()
+
+        for key, setting in (("min_pct", "PROCTHROTTLEMIN"), ("max_pct", "PROCTHROTTLEMAX")):
+            q = silent_check_output(f"powercfg /query SCHEME_CURRENT SUB_PROCESSOR {setting}", timeout=3)
+            if q:
+                # Busca os dois últimos valores hexadecimais (AC e DC atuais)
+                hex_vals = re.findall(r":\s*0x([0-9a-fA-F]+)", q)
+                if len(hex_vals) >= 2:
+                    try:
+                        info[key] = int(hex_vals[-2], 16)
+                    except Exception:
+                        pass
+        return info
+
+    @classmethod
+    def set_power_plan(cls, plan_key):
+        """Alterna o plano de energia do Windows (balanced / high_perf / power_saver)."""
+        entry = cls.POWER_PLANS.get(plan_key)
+        if not entry:
+            return False, "Plano inválido"
+        guid, label = entry
+        res = silent_run(f"powercfg /setactive {guid}", timeout=4)
+        if res and res.returncode == 0:
+            return True, f"Plano '{label}' ativado com sucesso."
+        return False, "Plano não disponível neste dispositivo (pode estar oculto pelo fabricante)."
+
+    @classmethod
+    def get_whea_and_stability(cls):
+        """Verifica erros de hardware WHEA-Logger e reinícios inesperados Kernel-Power 41 nas últimas 24h."""
+        ps = (
+            "$since = (Get-Date).AddHours(-24); "
+            "$w = 0; $kp = 0; "
+            "try { $w = @(Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Microsoft-Windows-WHEA-Logger'; StartTime=$since} -ErrorAction Stop).Count } catch {} "
+            "try { $kp = @(Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Microsoft-Windows-Kernel-Power'; Id=41; StartTime=$since} -ErrorAction Stop).Count } catch {} "
+            "Write-Output \"$w|$kp\""
+        )
+        out = run_powershell(ps, timeout=6)
+        whea, kp41 = 0, 0
+        if out and "|" in out:
+            parts = out.splitlines()[0].split("|")
+            try:
+                whea = int(parts[0])
+                kp41 = int(parts[1])
+            except Exception:
+                pass
+        return {"whea_24h": whea, "kp41_24h": kp41}
+
+    @classmethod
+    def get_boost_and_idle_metrics(cls):
+        """Obtém frequência real de boost (MHz), % de tempo ocioso (C-states) e flags de throttling."""
+        freq_fallback = None
+        try:
+            f = psutil.cpu_freq()
+            if f and f.current:
+                freq_fallback = int(round(f.current))
+        except Exception:
+            pass
+
+        ps = (
+            "$set = (Get-Counter -ListSet '*Process*' -ErrorAction SilentlyContinue | "
+            "  Select-Object -ExpandProperty CounterSetName | "
+            "  Where-Object { $_ -match 'Informa.*Processador|Processor Information' } | Select-Object -First 1); "
+            "if ($set) { "
+            "  $s = (Get-Counter \"\\$set(_Total)\\*\" -SampleInterval 1 -MaxSamples 1 -ErrorAction SilentlyContinue).CounterSamples; "
+            "  $real = ($s | Where-Object { $_.Path -match 'frequência real|actual frequency' } | Select-Object -First 1).CookedValue; "
+            "  $perf = ($s | Where-Object { $_.Path -match '% de desempenho|% processor performance' } | Select-Object -First 1).CookedValue; "
+            "  $base = ($s | Where-Object { $_.Path -match 'frequência do processador|processor frequency' } | Select-Object -First 1).CookedValue; "
+            "  $idle = ($s | Where-Object { $_.Path -match '% de tempo ocioso|% idle time' } | Select-Object -First 1).CookedValue; "
+            "  $thr  = ($s | Where-Object { $_.Path -match 'sinalizadores de limite|performance limit flags' } | Select-Object -First 1).CookedValue; "
+            "  if (-not $real -and $base -and $perf) { $real = $base * ($perf / 100.0) } "
+            "  [PSCustomObject]@{ real_mhz = if($real){[int][math]::Round($real)}else{$null}; idle_pct = if($null -ne $idle){[math]::Round($idle,1)}else{$null}; throttle_flags = if($null -ne $thr){[int]$thr}else{0} } | ConvertTo-Json -Compress "
+            "}"
+        )
+        out = run_powershell(ps, timeout=6)
+        data = {"real_mhz": freq_fallback, "idle_pct": None, "throttle_flags": 0}
+        if out:
+            try:
+                parsed = json.loads(out)
+                if parsed.get("real_mhz"):
+                    data["real_mhz"] = parsed["real_mhz"]
+                if parsed.get("idle_pct") is not None:
+                    data["idle_pct"] = parsed["idle_pct"]
+                data["throttle_flags"] = int(parsed.get("throttle_flags") or 0)
+            except Exception:
+                pass
+        return data
+
+    @classmethod
+    def scan_thermal_culprits(cls, sample_sec=1.5):
+        """Identifica processos travando threads em alto uso e impedindo a CPU de entrar em C-states."""
+        cores = max(1, psutil.cpu_count(logical=True) or 1)
+        snapshots = []
+        for p in psutil.process_iter(["pid", "name"]):
+            try:
+                if p.info["pid"] in (0, None):
+                    continue
+                p.cpu_percent(None)
+                snapshots.append(p)
+            except Exception:
+                pass
+
+        time.sleep(sample_sec)
+        culprits = []
+        for p in snapshots:
+            try:
+                raw = p.cpu_percent(None)
+                if raw < 3.0:
+                    continue
+                name = p.name() or "N/A"
+                try:
+                    exe_path = p.exe() or ""
+                except Exception:
+                    exe_path = ""
+                try:
+                    ram_mb = p.memory_info().rss / (1024 * 1024)
+                except Exception:
+                    ram_mb = 0.0
+                severity = "crit" if raw >= 70.0 else ("warn" if raw >= 25.0 else "ok")
+                culprits.append({
+                    "pid": p.pid,
+                    "name": name,
+                    "exe": exe_path,
+                    "thread_pct": round(raw, 1),
+                    "total_pct": round(raw / cores, 1),
+                    "ram_mb": round(ram_mb, 0),
+                    "severity": severity,
+                })
+            except Exception:
+                pass
+
+        culprits.sort(key=lambda x: x["thread_pct"], reverse=True)
+        return culprits[:10]
+
+    @classmethod
+    def build_thermal_recommendations(cls, asset_data, cpu_info, gpu_info, power_info, whea_info, culprits, disk_health):
+        """Gera lista objetiva de insights com ícones para ações de melhoria térmica e estabilidade."""
+        tips = []
+        cpu_name = (asset_data.get("cpu_name") or "").upper()
+
+        # 1. Processos travando thread em alta carga
+        crit_procs = [c for c in culprits if c["severity"] == "crit"]
+        warn_procs = [c for c in culprits if c["severity"] == "warn"]
+        if crit_procs:
+            names = ", ".join(f"{c['name']} ({c['thread_pct']:.0f}%)" for c in crit_procs[:2])
+            tips.append(("🔴", CLR_DANGER, f"Thread travada impedindo repouso da CPU: {names}"))
+        elif warn_procs:
+            names = ", ".join(f"{c['name']} ({c['thread_pct']:.0f}%)" for c in warn_procs[:2])
+            tips.append(("🟡", CLR_WARNING, f"Carga contínua em background: {names}"))
+        else:
+            tips.append(("🟢", CLR_SUCCESS, "Nenhum processo travando núcleos em background agora."))
+
+        # 2. Plano de energia
+        min_p = power_info.get("min_pct")
+        if min_p is not None and min_p >= 50:
+            tips.append(("⚡", CLR_WARNING, f"Estado Mínimo da CPU está em {min_p}% — troque para 'Equilibrado' (5%) para reduzir temperatura em idle."))
+        else:
+            tips.append(("🍃", CLR_SUCCESS, f"Plano de Energia '{power_info.get('name', 'N/A')}' adequado para repouso da CPU."))
+
+        # 3. Estabilidade WHEA
+        if whea_info.get("whea_24h", 0) > 0:
+            tips.append(("🔴", CLR_DANGER, f"{whea_info['whea_24h']} erro(s) WHEA nas últimas 24h — reduza undervolt/Curve Optimizer ou overclock na BIOS."))
+        else:
+            tips.append(("🛡️", CLR_SUCCESS, "0 erros WHEA nas últimas 24h — estabilidade de hardware confirmada."))
+
+        # 4. Dica específica para AMD X3D / Ryzen / GPU
+        if "X3D" in cpu_name:
+            tips.append(("❄️", CLR_ACCENT_BLUE, "Ryzen X3D detectado: PBO Curve Optimizer (-15 a -25) na BIOS reduz 8–12 °C sem perder desempenho."))
+        if gpu_info and gpu_info.get("temp_c") is not None:
+            gt = gpu_info["temp_c"]
+            if gt <= 48:
+                tips.append(("💨", CLR_SUCCESS, f"Fluxo de ar do gabinete excelente (GPU a apenas {gt:.0f} °C)."))
+            elif gt >= 82:
+                tips.append(("🔥", CLR_DANGER, f"GPU quente ({gt:.0f} °C) — verifique limpeza dos filtros e curva das ventoinhas."))
+
+        # 5. Saúde SMART dos SSDs/NVMe
+        for d in disk_health:
+            if d.get("health", "").lower() not in ("healthy", ""):
+                tips.append(("🚨", CLR_DANGER, f"Disco {d['name']} reporta status '{d['health']}' — faça backup imediato!"))
+            elif d.get("temp_c") and d["temp_c"] >= 65:
+                tips.append(("🌡️", CLR_WARNING, f"SSD/NVMe {d['name']} aquecido ({d['temp_c']} °C) — verifique dissipador."))
+            elif d.get("wear_pct") is not None and d["wear_pct"] >= 80:
+                tips.append(("⚠️", CLR_WARNING, f"Desgaste elevado no SSD {d['name']} ({d['wear_pct']}%)."))
+
+        return tips
+
+    @classmethod
+    def get_network_gateway_dns(cls):
+        """Retorna Gateway padrão e servidores DNS ativos da interface principal."""
+        ps = (
+            "$cfg = Get-NetIPConfiguration -ErrorAction SilentlyContinue | Where-Object { $_.IPv4DefaultGateway } | Select-Object -First 1; "
+            "if ($cfg) { "
+            "  [PSCustomObject]@{ "
+            "    alias = $cfg.InterfaceAlias; "
+            "    gateway = $cfg.IPv4DefaultGateway.NextHop; "
+            "    dns = (($cfg.DNSServer | Where-Object { $_.AddressFamily -eq 2 } | Select-Object -ExpandProperty ServerAddresses) -join ', ') "
+            "  } | ConvertTo-Json -Compress "
+            "}"
+        )
+        out = run_powershell(ps, timeout=4)
+        if out:
+            try:
+                return json.loads(out)
+            except Exception:
+                pass
+        return {"alias": "N/A", "gateway": "N/A", "dns": "N/A"}
+
+    @classmethod
+    def get_public_ip(cls):
+        """Consulta o IP público externo sob demanda (com timeout curto de 4s)."""
+        for url in ("https://api.ipify.org", "https://icanhazip.com"):
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": "ShorekeeperAssetControl/3.5"})
+                with urllib.request.urlopen(req, timeout=4) as resp:
+                    ip = resp.read().decode("utf-8", errors="ignore").strip()
+                    if ip:
+                        return ip
+            except Exception:
+                continue
+        return "Indisponível (Offline)"
+
+    @classmethod
+    def get_startup_apps(cls):
+        """Lista aplicativos configurados para iniciar junto com o Windows (Registro HKCU/HKLM + Pasta Startup)."""
+        items = []
+        reg_sources = [
+            (winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", "👤 Usuário"),
+            (winreg.HKEY_LOCAL_MACHINE, r"Software\Microsoft\Windows\CurrentVersion\Run", "🖥️ Sistema"),
+            (winreg.HKEY_LOCAL_MACHINE, r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run", "🖥️ Sistema (32-bit)"),
+        ]
+        for hive, path, scope in reg_sources:
+            try:
+                with winreg.OpenKey(hive, path, 0, winreg.KEY_READ) as key:
+                    i = 0
+                    while True:
+                        try:
+                            name, val, _ = winreg.EnumValue(key, i)
+                            items.append({
+                                "name": name,
+                                "command": str(val),
+                                "scope": scope,
+                                "kind": "reg",
+                                "hive": hive,
+                                "reg_path": path,
+                            })
+                            i += 1
+                        except OSError:
+                            break
+            except Exception:
+                pass
+
+        # Pasta Startup do Usuário
+        startup_dir = os.path.join(os.environ.get("APPDATA", ""), r"Microsoft\Windows\Start Menu\Programs\Startup")
+        if os.path.isdir(startup_dir):
+            try:
+                for entry in os.scandir(startup_dir):
+                    if entry.is_file() and entry.name.lower() != "desktop.ini":
+                        items.append({
+                            "name": entry.name,
+                            "command": entry.path,
+                            "scope": "📁 Pasta Inicializar",
+                            "kind": "file",
+                            "file_path": entry.path,
+                        })
+            except Exception:
+                pass
+
+        items.sort(key=lambda x: x["name"].lower())
+        return items
+
+
+# ==============================================================================
+# 2.8. AUDITOR DE INICIALIZAÇÃO DO WINDOWS (STARTUP MANAGER)
+# ==============================================================================
+
+class StartupManagerWindow(ctk.CTkToplevel):
+    """Janela visual para auditar e remover itens da inicialização do Windows."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.title("Shorekeeper // Programas na Inicialização do Windows")
+        self.minsize(720, 480)
+        self.configure(fg_color=CLR_BG_DARK)
+        apply_window_icon(self)
+        self.transient(parent)
+        center_window_on_screen(self, 860, 560)
+        self.lift()
+        self.focus_force()
+
+        self.all_items = []
+
+        top = ctk.CTkFrame(self, fg_color="transparent")
+        top.pack(fill="x", padx=18, pady=(16, 10))
+        ctk.CTkLabel(
+            top,
+            text="🚀 PROGRAMAS NA INICIALIZAÇÃO DO WINDOWS",
+            font=ctk.CTkFont(family="Segoe UI", size=17, weight="bold"),
+            text_color=CLR_ACCENT_BLUE
+        ).pack(side="left")
+
+        self.lbl_count = ctk.CTkLabel(top, text="0 itens", font=("Consolas", 11, "bold"), text_color=CLR_TEXT_MUTED)
+        self.lbl_count.pack(side="right", padx=(10, 0))
+
+        bar = ctk.CTkFrame(self, fg_color="transparent")
+        bar.pack(fill="x", padx=18, pady=(0, 10))
+        self.search_entry = ctk.CTkEntry(bar, placeholder_text="🔍 Filtrar por nome ou caminho...", height=34)
+        self.search_entry.pack(side="left", fill="x", expand=True, padx=(0, 10))
+        self.search_entry.bind("<KeyRelease>", lambda e: self.render_items())
+
+        ctk.CTkButton(bar, text="↻ Atualizar", width=100, height=34, fg_color="#1E2A40", hover_color=CLR_ACCENT_HOVER, command=self.load_items).pack(side="right")
+
+        self.list_frame = ctk.CTkScrollableFrame(self, fg_color=CLR_SIDEBAR, corner_radius=8)
+        self.list_frame.pack(fill="both", expand=True, padx=18, pady=(0, 18))
+
+        self.load_items()
+
+    def load_items(self):
+        self.all_items = ThermalAndHealthCollector.get_startup_apps()
+        self.lbl_count.configure(text=f"{len(self.all_items)} itens")
+        self.render_items()
+
+    def render_items(self):
+        for w in self.list_frame.winfo_children():
+            w.destroy()
+
+        q = self.search_entry.get().strip().lower()
+        filtered = [i for i in self.all_items if not q or q in i["name"].lower() or q in i["command"].lower()]
+        if not filtered:
+            ctk.CTkLabel(self.list_frame, text="Nenhum item encontrado.", text_color=CLR_TEXT_MUTED).pack(pady=24)
+            return
+
+        for item in filtered:
+            row = ctk.CTkFrame(self.list_frame, fg_color=CLR_CARD, corner_radius=6, border_color=CLR_CARD_BORDER, border_width=1)
+            row.pack(fill="x", pady=4, padx=4)
+
+            info = ctk.CTkFrame(row, fg_color="transparent")
+            info.pack(side="left", fill="x", expand=True, padx=12, pady=8)
+
+            head = ctk.CTkFrame(info, fg_color="transparent")
+            head.pack(fill="x")
+            ctk.CTkLabel(head, text=item["name"], font=("Segoe UI", 12, "bold"), text_color=CLR_TEXT_PRIMARY).pack(side="left")
+            ctk.CTkLabel(head, text=item["scope"], font=("Consolas", 10), text_color=CLR_ACCENT_BLUE).pack(side="left", padx=10)
+
+            cmd_short = item["command"] if len(item["command"]) <= 95 else item["command"][:92] + "..."
+            ctk.CTkLabel(info, text=cmd_short, font=("Consolas", 10), text_color=CLR_TEXT_MUTED, anchor="w").pack(fill="x", pady=(2, 0))
+
+            btns = ctk.CTkFrame(row, fg_color="transparent")
+            btns.pack(side="right", padx=10, pady=8)
+            ctk.CTkButton(
+                btns, text="🗑", width=34, height=28, fg_color="#3A1C1C", hover_color=CLR_DANGER,
+                command=lambda it=item: self.remove_item(it)
+            ).pack(side="right")
+
+    def remove_item(self, item):
+        if not messagebox.askyesno(
+            "Remover da Inicialização",
+            f"Deseja remover '{item['name']}' da inicialização automática do Windows?\n\nEscopo: {item['scope']}",
+            parent=self
+        ):
+            return
+        try:
+            if item["kind"] == "reg":
+                with winreg.OpenKey(item["hive"], item["reg_path"], 0, winreg.KEY_SET_VALUE) as key:
+                    winreg.DeleteValue(key, item["name"])
+            else:
+                os.remove(item["file_path"])
+            self.load_items()
+        except PermissionError:
+            messagebox.showwarning("Permissão Necessária", "Este item pertence ao Sistema (HKLM) e requer execução como Administrador.", parent=self)
+        except Exception as e:
+            messagebox.showerror("Erro", f"Não foi possível remover:\n{e}", parent=self)
 
 
 # ==============================================================================
@@ -2043,6 +2723,24 @@ class ShorekeeperApp(ctk.CTk):
         actions_frame = ctk.CTkFrame(self.dialogue_box, fg_color="transparent")
         actions_frame.pack(fill="x", padx=10, pady=(0, 10))
 
+        # Badge de privilégio + botão de elevação 1-clique
+        priv_row = ctk.CTkFrame(actions_frame, fg_color="#0F131D", corner_radius=6, border_color="#1E2638", border_width=1)
+        priv_row.pack(fill="x", pady=(0, 6))
+        if is_admin():
+            ctk.CTkLabel(priv_row, text="🛡️ MODO ADMINISTRADOR", font=("Consolas", 10, "bold"), text_color=CLR_SUCCESS).pack(pady=4)
+        else:
+            ctk.CTkLabel(priv_row, text="👤 USUÁRIO PADRÃO", font=("Consolas", 10, "bold"), text_color=CLR_WARNING).pack(side="left", padx=8, pady=4)
+            ctk.CTkButton(
+                priv_row,
+                text="🛡️ Elevar",
+                width=78,
+                height=22,
+                fg_color="#3B2610",
+                hover_color="#B45309",
+                font=("Segoe UI", 10, "bold"),
+                command=self.action_elevate_admin
+            ).pack(side="right", padx=5, pady=4)
+
         btn_diag = ctk.CTkButton(
             actions_frame,
             text="🩺 Diagnóstico do Ativo",
@@ -2053,6 +2751,19 @@ class ShorekeeperApp(ctk.CTk):
             font=("Segoe UI", 11, "bold")
         )
         btn_diag.pack(fill="x", pady=2)
+
+        btn_thermal = ctk.CTkButton(
+            actions_frame,
+            text="🌡️ Análise Térmica & Saúde",
+            command=self.open_thermal_analysis,
+            fg_color="#2A1E38",
+            hover_color="#7C3AED",
+            border_color="#4C2E70",
+            border_width=1,
+            height=30,
+            font=("Segoe UI", 11, "bold")
+        )
+        btn_thermal.pack(fill="x", pady=2)
 
         btn_cmd_gen = ctk.CTkButton(
             actions_frame,
@@ -2077,6 +2788,16 @@ class ShorekeeperApp(ctk.CTk):
             font=("Segoe UI", 11)
         )
         btn_report.pack(fill="x", pady=2)
+
+    def action_elevate_admin(self):
+        if relaunch_as_admin():
+            self.on_app_close()
+        else:
+            self.speak("Elevação UAC cancelada pelo usuário.")
+
+    def open_thermal_analysis(self):
+        self.tabview.set("🌡️ TÉRMICA")
+        self.run_thermal_scan()
 
     def load_shorekeeper_image(self):
         if os.path.exists(SHOREKEEPER_IMG):
@@ -2141,19 +2862,25 @@ class ShorekeeperApp(ctk.CTk):
         )
         self.tabview.grid(row=0, column=0, sticky="nsew")
 
-        # Definição das Abas de Controle e Noção do Dispositivo
-        self.tab_asset = self.tabview.add("📊 FICHA DO ATIVO")
-        self.tab_control = self.tabview.add("⚡ CONTROLE DO DISPOSITIVO")
-        self.tab_maint = self.tabview.add("🛠 MANUTENÇÃO & REPARO")
-        self.tab_net = self.tabview.add("🌐 REDE & CONECTIVIDADE")
-        self.tab_power = self.tabview.add("⏱ AGENDADOR & ENERGIA")
+        # Definição das Abas de Controle e Noção do Dispositivo (ícones claros e títulos curtos)
+        self.tab_asset = self.tabview.add("📊 ATIVO")
+        self.tab_thermal = self.tabview.add("🌡️ TÉRMICA")
+        self.tab_control = self.tabview.add("⚡ CONTROLE")
+        self.tab_maint = self.tabview.add("🛠 MANUTENÇÃO")
+        self.tab_net = self.tabview.add("🌐 REDE")
+        self.tab_power = self.tabview.add("⏱ ENERGIA")
 
         # Configurar cada aba
         self.build_asset_viewer_tab()
+        self.build_thermal_tab()
         self.build_device_control_tab()
         self.build_maintenance_tab()
         self.build_network_tab()
         self.build_power_scheduler_tab()
+
+        # Coleta térmica/SMART/gateway inicial em background sem travar a abertura
+        self.after(700, self.run_thermal_scan)
+        self.after(900, self.refresh_network_meta)
 
     # --------------------------------------------------------------------------
     # ABA 1: FICHA TÉCNICA DO ATIVO (ASSET VIEWER & TELEMETRIA)
@@ -2358,6 +3085,259 @@ class ShorekeeperApp(ctk.CTk):
                 pb.configure(progress_color=CLR_ACCENT_BLUE)
 
     # --------------------------------------------------------------------------
+    # ABA 1.5: ANÁLISE TÉRMICA, SAÚDE NVMe/SMART & CAÇADOR DE VILÕES DE CPU
+    # --------------------------------------------------------------------------
+    def build_thermal_tab(self):
+        scroll = ctk.CTkScrollableFrame(self.tab_thermal, fg_color="transparent")
+        scroll.pack(fill="both", expand=True, padx=5, pady=5)
+
+        head = ctk.CTkFrame(scroll, fg_color="transparent")
+        head.pack(fill="x", pady=(0, 12))
+
+        ctk.CTkLabel(
+            head,
+            text="🌡️ ANÁLISE TÉRMICA, ESTABILIDADE & SAÚDE",
+            font=ctk.CTkFont(family="Segoe UI", size=19, weight="bold"),
+            text_color=CLR_ACCENT_BLUE
+        ).pack(side="left")
+
+        self.btn_thermal_scan = ctk.CTkButton(
+            head,
+            text="🔎 Escanear Agora",
+            command=self.run_thermal_scan,
+            fg_color=CLR_ACCENT_BLUE,
+            hover_color=CLR_ACCENT_HOVER,
+            width=145,
+            height=30,
+            font=("Segoe UI", 11, "bold")
+        )
+        self.btn_thermal_scan.pack(side="right")
+
+        # 1. Grid de 4 KPIs Visuais (CPU/Boost, GPU, Energia, Estabilidade WHEA)
+        kpi_grid = ctk.CTkFrame(scroll, fg_color="transparent")
+        kpi_grid.pack(fill="x", pady=(0, 12))
+        for col in range(4):
+            kpi_grid.grid_columnconfigure(col, weight=1)
+
+        # KPI 1: CPU Temp / Boost
+        self.th_cpu_val = tk.StringVar(value="--")
+        self.th_cpu_sub = tk.StringVar(value="Escaneando...")
+        self.th_cpu_badge = tk.StringVar(value="SENSOR")
+        self._create_thermal_kpi(kpi_grid, 0, "🔥 CPU / BOOST", self.th_cpu_val, self.th_cpu_sub, self.th_cpu_badge)
+
+        # KPI 2: GPU Temp / Fan / Power
+        self.th_gpu_val = tk.StringVar(value="--")
+        self.th_gpu_sub = tk.StringVar(value="Escaneando...")
+        self.th_gpu_badge = tk.StringVar(value="GPU")
+        self._create_thermal_kpi(kpi_grid, 1, "🎮 GPU", self.th_gpu_val, self.th_gpu_sub, self.th_gpu_badge)
+
+        # KPI 3: Plano de Energia
+        self.th_pwr_val = tk.StringVar(value="--")
+        self.th_pwr_sub = tk.StringVar(value="Mín --% / Máx --%")
+        self.th_pwr_badge = tk.StringVar(value="ENERGIA")
+        self._create_thermal_kpi(kpi_grid, 2, "⚡ PLANO ENERGIA", self.th_pwr_val, self.th_pwr_sub, self.th_pwr_badge)
+
+        # KPI 4: Estabilidade WHEA / KP41
+        self.th_whea_val = tk.StringVar(value="--")
+        self.th_whea_sub = tk.StringVar(value="WHEA 24h • KP41 24h")
+        self.th_whea_badge = tk.StringVar(value="24H")
+        self._create_thermal_kpi(kpi_grid, 3, "🛡️ ESTABILIDADE", self.th_whea_val, self.th_whea_sub, self.th_whea_badge)
+
+        # Barra rápida de troca de Plano de Energia (1 clique)
+        pwr_bar = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
+        pwr_bar.pack(fill="x", pady=(0, 12))
+        pwr_inner = ctk.CTkFrame(pwr_bar, fg_color="transparent")
+        pwr_inner.pack(fill="x", padx=12, pady=8)
+        ctk.CTkLabel(pwr_inner, text="⚡ Troca Rápida de Plano:", font=("Segoe UI", 11, "bold"), text_color=CLR_TEXT_MUTED).pack(side="left", padx=(0, 10))
+        ctk.CTkButton(pwr_inner, text="🍃 Equilibrado", width=120, height=26, fg_color="#163026", hover_color=CLR_SUCCESS, font=("Segoe UI", 11, "bold"), command=lambda: self.switch_power_plan("balanced")).pack(side="left", padx=4)
+        ctk.CTkButton(pwr_inner, text="🚀 Alto Desempenho", width=145, height=26, fg_color="#3B2610", hover_color="#D97706", font=("Segoe UI", 11, "bold"), command=lambda: self.switch_power_plan("high_perf")).pack(side="left", padx=4)
+        ctk.CTkButton(pwr_inner, text="🔋 Economia", width=110, height=26, fg_color="#1E2A40", hover_color=CLR_ACCENT_HOVER, font=("Segoe UI", 11, "bold"), command=lambda: self.switch_power_plan("power_saver")).pack(side="left", padx=4)
+
+        # 2. Caçador de Vilões Térmicos (Processos travando núcleos/idle)
+        culprit_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
+        culprit_card.pack(fill="x", pady=(0, 12))
+        c_head = ctk.CTkFrame(culprit_card, fg_color="transparent")
+        c_head.pack(fill="x", padx=15, pady=(10, 6))
+        ctk.CTkLabel(c_head, text="🕵️ CAÇADOR DE VILÕES TÉRMICOS (USO POR THREAD)", font=("Segoe UI", 12, "bold"), text_color=CLR_ACCENT_BLUE).pack(side="left")
+        ctk.CTkLabel(c_head, text="🔴 ≥70% Crítico  •  🟡 ≥25% Atenção", font=("Consolas", 10), text_color=CLR_TEXT_MUTED).pack(side="right")
+
+        self.culprits_container = ctk.CTkFrame(culprit_card, fg_color="transparent")
+        self.culprits_container.pack(fill="x", padx=15, pady=(0, 10))
+        ctk.CTkLabel(self.culprits_container, text="Aguardando varredura...", text_color=CLR_TEXT_MUTED, font=("Segoe UI", 11)).pack(anchor="w", pady=6)
+
+        # 3. Saúde Física dos Discos (SMART / NVMe / SSD)
+        smart_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
+        smart_card.pack(fill="x", pady=(0, 12))
+        ctk.CTkLabel(smart_card, text="💾 SAÚDE FÍSICA DOS DISCOS (SMART / NVMe / SSD)", font=("Segoe UI", 12, "bold"), text_color=CLR_ACCENT_BLUE).pack(anchor="w", padx=15, pady=(10, 6))
+        self.smart_container = ctk.CTkFrame(smart_card, fg_color="transparent")
+        self.smart_container.pack(fill="x", padx=15, pady=(0, 10))
+        ctk.CTkLabel(self.smart_container, text="Lendo sensores SMART...", text_color=CLR_TEXT_MUTED, font=("Segoe UI", 11)).pack(anchor="w", pady=6)
+
+        # 4. Diagnóstico Inteligente & Recomendações Visuais
+        rec_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
+        rec_card.pack(fill="x", pady=(0, 10))
+        ctk.CTkLabel(rec_card, text="💡 DIAGNÓSTICO INTELIGENTE", font=("Segoe UI", 12, "bold"), text_color=CLR_ACCENT_BLUE).pack(anchor="w", padx=15, pady=(10, 6))
+        self.recs_container = ctk.CTkFrame(rec_card, fg_color="transparent")
+        self.recs_container.pack(fill="x", padx=15, pady=(0, 10))
+
+        self._thermal_scanning = False
+
+    def _create_thermal_kpi(self, parent, col, title, var_val, var_sub, var_badge):
+        card = ctk.CTkFrame(parent, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
+        card.grid(row=0, column=col, padx=5, pady=4, sticky="nsew")
+        top = ctk.CTkFrame(card, fg_color="transparent")
+        top.pack(fill="x", padx=12, pady=(10, 2))
+        ctk.CTkLabel(top, text=title, font=("Segoe UI", 11, "bold"), text_color=CLR_TEXT_MUTED).pack(side="left")
+        ctk.CTkLabel(top, textvariable=var_badge, font=("Consolas", 9, "bold"), text_color=CLR_ACCENT_BLUE).pack(side="right")
+        ctk.CTkLabel(card, textvariable=var_val, font=("Segoe UI", 22, "bold"), text_color=CLR_TEXT_PRIMARY).pack(anchor="w", padx=12, pady=(2, 2))
+        ctk.CTkLabel(card, textvariable=var_sub, font=("Consolas", 10), text_color=CLR_TEXT_MUTED, wraplength=180, justify="left").pack(anchor="w", padx=12, pady=(0, 10))
+
+    def switch_power_plan(self, plan_key):
+        ok, msg = ThermalAndHealthCollector.set_power_plan(plan_key)
+        self.speak(msg)
+        if ok:
+            self.run_thermal_scan()
+
+    def run_thermal_scan(self):
+        if getattr(self, "_thermal_scanning", False):
+            return
+        self._thermal_scanning = True
+        if hasattr(self, "btn_thermal_scan") and self.btn_thermal_scan.winfo_exists():
+            self.btn_thermal_scan.configure(state="disabled", text="⏳ Escaneando...")
+
+        def _worker():
+            try:
+                cpu_t = ThermalAndHealthCollector.get_cpu_temperature()
+                boost = ThermalAndHealthCollector.get_boost_and_idle_metrics()
+                gpu = ThermalAndHealthCollector.get_gpu_telemetry()
+                pwr = ThermalAndHealthCollector.get_power_plan_info()
+                whea = ThermalAndHealthCollector.get_whea_and_stability()
+                disks_smart = ThermalAndHealthCollector.get_nvme_smart_health()
+                culprits = ThermalAndHealthCollector.scan_thermal_culprits(sample_sec=1.5)
+                recs = ThermalAndHealthCollector.build_thermal_recommendations(
+                    self.asset_data, cpu_t, gpu, pwr, whea, culprits, disks_smart
+                )
+                payload = {
+                    "cpu_t": cpu_t, "boost": boost, "gpu": gpu, "pwr": pwr,
+                    "whea": whea, "smart": disks_smart, "culprits": culprits, "recs": recs
+                }
+                self.last_thermal_data = payload
+                if not self._closing and self.winfo_exists():
+                    self.after(0, lambda p=payload: self._render_thermal_results(p))
+            finally:
+                self._thermal_scanning = False
+                try:
+                    if not self._closing and self.winfo_exists():
+                        self.after(0, lambda: self.btn_thermal_scan.configure(state="normal", text="🔎 Escanear Agora"))
+                except Exception:
+                    pass
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _render_thermal_results(self, data):
+        if self._closing or not self.winfo_exists():
+            return
+        cpu_t = data["cpu_t"]
+        boost = data["boost"]
+        gpu = data["gpu"]
+        pwr = data["pwr"]
+        whea = data["whea"]
+
+        # KPI 1: CPU / Boost
+        mhz_str = f"{boost['real_mhz']} MHz" if boost.get("real_mhz") else "Auto"
+        idle_str = f"Idle {boost['idle_pct']:.0f}%" if boost.get("idle_pct") is not None else "C-States OK"
+        if cpu_t.get("temp_c") is not None:
+            self.th_cpu_val.set(f"{cpu_t['temp_c']:.1f} °C")
+            self.th_cpu_sub.set(f"{mhz_str} • {idle_str}")
+            self.th_cpu_badge.set(cpu_t["source"].upper()[:12])
+        else:
+            self.th_cpu_val.set(mhz_str)
+            self.th_cpu_sub.set(f"{idle_str}\nTemp CPU via HWiNFO/LHM")
+            self.th_cpu_badge.set("BOOST")
+
+        # KPI 2: GPU
+        if gpu and gpu.get("temp_c") is not None:
+            self.th_gpu_val.set(f"{gpu['temp_c']:.0f} °C")
+            fan_txt = f"Fan {gpu['fan_pct']:.0f}%" if gpu.get("fan_pct") is not None else "Fan Auto"
+            pwr_txt = f"{gpu['power_w']:.0f} W" if gpu.get("power_w") is not None else ""
+            util_txt = f"Uso {gpu['util_pct']:.0f}%" if gpu.get("util_pct") is not None else ""
+            self.th_gpu_sub.set(" • ".join(x for x in (fan_txt, pwr_txt, util_txt) if x))
+            self.th_gpu_badge.set(gpu["source"])
+        else:
+            self.th_gpu_val.set("N/A")
+            self.th_gpu_sub.set("Sem sensor GPU dedicado")
+            self.th_gpu_badge.set("GPU")
+
+        # KPI 3: Energia
+        self.th_pwr_val.set(pwr.get("name", "N/A")[:15])
+        mn = f"{pwr['min_pct']}%" if pwr.get("min_pct") is not None else "--"
+        mx = f"{pwr['max_pct']}%" if pwr.get("max_pct") is not None else "--"
+        self.th_pwr_sub.set(f"CPU Mín {mn} • Máx {mx}")
+        self.th_pwr_badge.set("ATIVO")
+
+        # KPI 4: Estabilidade
+        w_cnt = whea.get("whea_24h", 0)
+        kp_cnt = whea.get("kp41_24h", 0)
+        self.th_whea_val.set("🟢 ESTÁVEL" if (w_cnt == 0 and kp_cnt == 0) else f"🔴 {w_cnt + kp_cnt} ALERTA(S)")
+        self.th_whea_sub.set(f"WHEA: {w_cnt} • KP41: {kp_cnt}")
+        self.th_whea_badge.set("24H")
+
+        # Lista de vilões térmicos
+        for w in self.culprits_container.winfo_children():
+            w.destroy()
+        culprits = data["culprits"]
+        if not culprits:
+            ctk.CTkLabel(self.culprits_container, text="🟢 Nenhum processo com uso relevante de thread no momento.", font=("Segoe UI", 11), text_color=CLR_SUCCESS).pack(anchor="w", pady=6)
+        else:
+            for c in culprits:
+                sev_icon = "🔴" if c["severity"] == "crit" else ("🟡" if c["severity"] == "warn" else "🟢")
+                sev_clr = CLR_DANGER if c["severity"] == "crit" else (CLR_WARNING if c["severity"] == "warn" else CLR_SUCCESS)
+                row = ctk.CTkFrame(self.culprits_container, fg_color="#0F131D", corner_radius=6, border_color="#1E2638", border_width=1)
+                row.pack(fill="x", pady=2)
+                ctk.CTkLabel(row, text=f"{sev_icon} {c['name']}", font=("Segoe UI", 11, "bold"), text_color=CLR_TEXT_PRIMARY, anchor="w").pack(side="left", padx=10, pady=5)
+                ctk.CTkLabel(row, text=f"PID {c['pid']} • {c['ram_mb']:.0f} MB", font=("Consolas", 10), text_color=CLR_TEXT_MUTED).pack(side="left", padx=6)
+
+                ctk.CTkButton(
+                    row, text="⏹", width=30, height=24, fg_color="#3A1C1C", hover_color=CLR_DANGER,
+                    command=lambda pid=c["pid"], nm=c["name"]: self._kill_thermal_culprit(pid, nm)
+                ).pack(side="right", padx=(3, 8), pady=4)
+                if c.get("exe") and os.path.isfile(c["exe"]):
+                    ctk.CTkButton(
+                        row, text="📂", width=30, height=24, fg_color="#1E2A40", hover_color=CLR_ACCENT_HOVER,
+                        command=lambda path=c["exe"]: subprocess.Popen(["explorer.exe", f"/select,{path}"])
+                    ).pack(side="right", padx=3, pady=4)
+                ctk.CTkLabel(row, text=f"{c['thread_pct']:.1f}% thread ({c['total_pct']:.1f}% total)", font=("Consolas", 10, "bold"), text_color=sev_clr).pack(side="right", padx=8)
+
+        # Saúde SMART dos discos
+        for w in self.smart_container.winfo_children():
+            w.destroy()
+        smart_list = data["smart"]
+        if not smart_list:
+            ctk.CTkLabel(self.smart_container, text="ℹ️ Sensores SMART/NVMe requerem execução como Administrador em alguns controladores.", font=("Segoe UI", 11), text_color=CLR_TEXT_MUTED).pack(anchor="w", pady=6)
+        else:
+            for d in smart_list:
+                healthy = str(d.get("health", "")).lower() == "healthy"
+                pill_icon = "🟢" if healthy else "🔴"
+                temp_str = f"🌡️ {d['temp_c']} °C" if d.get("temp_c") else "🌡️ --"
+                wear_str = f"Desgaste {d['wear_pct']}%" if d.get("wear_pct") is not None else "Desgaste --"
+                row = ctk.CTkFrame(self.smart_container, fg_color="#0F131D", corner_radius=6, border_color="#1E2638", border_width=1)
+                row.pack(fill="x", pady=2)
+                ctk.CTkLabel(row, text=f"{pill_icon} {d['name']} ({d.get('media', 'Disk')} • {d.get('size_gb', 0)} GB)", font=("Segoe UI", 11, "bold"), text_color=CLR_TEXT_PRIMARY).pack(side="left", padx=10, pady=6)
+                ctk.CTkLabel(row, text=f"{d.get('health', 'N/A')}  •  {temp_str}  •  {wear_str}", font=("Consolas", 10, "bold"), text_color=(CLR_SUCCESS if healthy else CLR_DANGER)).pack(side="right", padx=10)
+
+        # Recomendações visuais
+        for w in self.recs_container.winfo_children():
+            w.destroy()
+        for icon, color, text in data["recs"]:
+            row = ctk.CTkFrame(self.recs_container, fg_color="#0F131D", corner_radius=6)
+            row.pack(fill="x", pady=2)
+            ctk.CTkLabel(row, text=f"{icon}  {text}", font=("Segoe UI", 11), text_color=color, anchor="w", justify="left", wraplength=680).pack(fill="x", padx=10, pady=5)
+
+    def _kill_thermal_culprit(self, pid, name):
+        self.kill_process(pid, name)
+        self.after(900, self.run_thermal_scan)
+
+    # --------------------------------------------------------------------------
     # ABA 2: CONTROLE DO DISPOSITIVO (PROCESSOS, SERVIÇOS, ENERGIA & ATALHOS)
     # --------------------------------------------------------------------------
     def build_device_control_tab(self):
@@ -2387,11 +3367,11 @@ class ShorekeeperApp(ctk.CTk):
         self.create_action_btn(btn_grid, 0, 2, "🧹 Otimizar RAM", self.action_purge_ram, "#1E2A40")
         self.create_action_btn(btn_grid, 0, 3, "🔁 Reiniciar Ativo", self.action_reboot_pc, "#3B2610")
         self.create_action_btn(btn_grid, 0, 4, "🛑 Desligar Ativo", self.action_shutdown_pc, "#451A1A")
-        self.create_action_btn(btn_grid, 1, 0, "📋 Gerador Reboot Servidores", self.open_shutdown_calculator, "#1A2B44")
-        self.create_action_btn(btn_grid, 1, 1, "🖴 Analisador de Disco", lambda: StorageManager(self), "#1A2B44")
-        self.create_action_btn(btn_grid, 1, 2, "🩺 Diagnóstico Completo", self.run_quick_diagnostic, "#1A2B44")
-        self.create_action_btn(btn_grid, 1, 3, "📄 Exportar Ficha (PDF)", self.export_asset_report, "#1A2B44")
-        self.create_action_btn(btn_grid, 1, 4, "❌ Cancelar Agendamentos", self.cancel_scheduled_shutdown, "#402020")
+        self.create_action_btn(btn_grid, 1, 0, "📋 Reboot Servidores", self.open_shutdown_calculator, "#1A2B44")
+        self.create_action_btn(btn_grid, 1, 1, "🖴 Analisador Disco", lambda: StorageManager(self), "#1A2B44")
+        self.create_action_btn(btn_grid, 1, 2, "🚀 Inicialização", lambda: StartupManagerWindow(self), "#1A2B44")
+        self.create_action_btn(btn_grid, 1, 3, "🌡️ Análise Térmica", self.open_thermal_analysis, "#2A1E38")
+        self.create_action_btn(btn_grid, 1, 4, "❌ Cancelar Agend.", self.cancel_scheduled_shutdown, "#402020")
 
         # 2. Gerenciador de Processos Ativos (Top Processos & Matar Processo)
         proc_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
@@ -2430,7 +3410,14 @@ class ShorekeeperApp(ctk.CTk):
         svc_head.pack(fill="x", padx=15, pady=(12, 6))
         ctk.CTkLabel(svc_head, text="⚙️ SERVIÇOS ESSENCIAIS DO WINDOWS", font=("Segoe UI", 13, "bold"), text_color=CLR_ACCENT_BLUE).pack(side="left")
 
-        btn_refresh_svc = ctk.CTkButton(svc_head, text="↻ Atualizar Status", width=120, height=28, command=self.render_services, fg_color="#1E2A40")
+        self.lbl_svc_summary = ctk.CTkLabel(svc_head, text="", font=("Consolas", 10, "bold"), text_color=CLR_TEXT_MUTED)
+        self.lbl_svc_summary.pack(side="left", padx=10)
+
+        self.svc_search = ctk.CTkEntry(svc_head, placeholder_text="🔍 Filtrar serviço...", width=170, height=28)
+        self.svc_search.pack(side="right", padx=(8, 0))
+        self.svc_search.bind("<KeyRelease>", lambda e: self.render_services())
+
+        btn_refresh_svc = ctk.CTkButton(svc_head, text="↻ Atualizar", width=95, height=28, command=self.render_services, fg_color="#1E2A40")
         btn_refresh_svc.pack(side="right")
 
         self.svc_container = ctk.CTkFrame(svc_card, fg_color="transparent")
@@ -2637,59 +3624,89 @@ class ShorekeeperApp(ctk.CTk):
             except Exception as e:
                 messagebox.showerror("Erro ao Finalizar", f"Falha ao encerrar processo:\n{e}", parent=self)
 
-    # Serviços Essenciais
+    # Serviços Essenciais (14 serviços críticos de TI, rede, áudio, segurança e acesso remoto)
     def render_services(self):
         for w in self.svc_container.winfo_children():
             w.destroy()
 
         essential_services = [
-            ("Spooler", "Spooler de Impressão"),
-            ("wuauserv", "Windows Update"),
-            ("AudioSrv", "Áudio do Windows"),
-            ("Dhcp", "Cliente DHCP (Rede)"),
-            ("WSearch", "Windows Search (Indexação)"),
-            ("SysMain", "SysMain / Superfetch")
+            ("Spooler", "🖨️ Spooler de Impressão"),
+            ("wuauserv", "🔄 Windows Update"),
+            ("BITS", "📥 Transferência Inteligente (BITS)"),
+            ("AudioSrv", "🔊 Áudio do Windows"),
+            ("Dhcp", "🌐 Cliente DHCP (Rede)"),
+            ("Dnscache", "🔎 Cliente DNS"),
+            ("WlanSvc", "📶 Wi-Fi / WLAN AutoConfig"),
+            ("bthserv", "🔵 Suporte a Bluetooth"),
+            ("W32Time", "🕒 Horário do Windows (NTP)"),
+            ("WSearch", "📁 Windows Search"),
+            ("SysMain", "⚡ SysMain / Superfetch"),
+            ("TermService", "🖥️ Área de Trabalho Remota (RDP)"),
+            ("WinRM", "🛠️ Gerenciamento Remoto (WinRM)"),
+            ("mpssvc", "🛡️ Firewall do Windows Defender"),
         ]
 
+        query = self.svc_search.get().strip().lower() if hasattr(self, "svc_search") else ""
+        running_count = 0
+        stopped_count = 0
+
         for svc_name, display in essential_services:
+            if query and query not in svc_name.lower() and query not in display.lower():
+                continue
+
             status_text = "Desconhecido"
+            start_type = ""
             is_running = False
             try:
                 svc = psutil.win_service_get(svc_name)
                 st = svc.status()
                 is_running = (st == 'running')
-                status_text = "Em Execução" if is_running else ("Parado" if st == 'stopped' else st)
+                status_text = "Ativo" if is_running else ("Parado" if st == 'stopped' else st)
+                try:
+                    st_map = {"automatic": "Auto", "manual": "Manual", "disabled": "Desativado"}
+                    start_type = st_map.get(svc.start_type(), svc.start_type())
+                except Exception:
+                    pass
             except Exception:
-                status_text = "Não instalado / Acesso Restrito"
+                status_text = "Indisponível"
+
+            if is_running:
+                running_count += 1
+            else:
+                stopped_count += 1
 
             row = ctk.CTkFrame(self.svc_container, fg_color="#0F131D", corner_radius=6, border_color="#1E2638", border_width=1)
-            row.pack(fill="x", pady=3)
+            row.pack(fill="x", pady=2)
 
             col_info = ctk.CTkFrame(row, fg_color="transparent")
-            col_info.pack(side="left", padx=10, pady=8)
+            col_info.pack(side="left", padx=10, pady=6)
 
             badge_color = CLR_SUCCESS if is_running else CLR_DANGER
-            ctk.CTkLabel(col_info, text="●", text_color=badge_color, font=("Segoe UI", 14)).pack(side="left", padx=(0, 6))
-            ctk.CTkLabel(col_info, text=f"{display} ({svc_name})", font=("Segoe UI", 12, "bold"), text_color=CLR_TEXT_PRIMARY).pack(side="left")
-            ctk.CTkLabel(col_info, text=f"[{status_text}]", font=("Consolas", 10), text_color=CLR_TEXT_MUTED).pack(side="left", padx=10)
+            ctk.CTkLabel(col_info, text="●", text_color=badge_color, font=("Segoe UI", 13)).pack(side="left", padx=(0, 6))
+            ctk.CTkLabel(col_info, text=f"{display}", font=("Segoe UI", 11, "bold"), text_color=CLR_TEXT_PRIMARY).pack(side="left")
+            meta_txt = f"({svc_name}) • {status_text}" + (f" • {start_type}" if start_type else "")
+            ctk.CTkLabel(col_info, text=meta_txt, font=("Consolas", 10), text_color=CLR_TEXT_MUTED).pack(side="left", padx=8)
 
             btns = ctk.CTkFrame(row, fg_color="transparent")
-            btns.pack(side="right", padx=10, pady=6)
+            btns.pack(side="right", padx=10, pady=5)
 
             if is_running:
                 ctk.CTkButton(
-                    btns, text="Reiniciar", width=70, height=24, fg_color="#1E2A40", hover_color=CLR_ACCENT_HOVER, font=("Segoe UI", 10),
+                    btns, text="↻", width=32, height=24, fg_color="#1E2A40", hover_color=CLR_ACCENT_HOVER, font=("Segoe UI", 11, "bold"),
                     command=lambda s=svc_name: self.control_service("restart", s)
-                ).pack(side="left", padx=3)
+                ).pack(side="left", padx=2)
                 ctk.CTkButton(
-                    btns, text="Parar", width=60, height=24, fg_color="#3A1C1C", hover_color=CLR_DANGER, font=("Segoe UI", 10),
+                    btns, text="⏹", width=32, height=24, fg_color="#3A1C1C", hover_color=CLR_DANGER, font=("Segoe UI", 11),
                     command=lambda s=svc_name: self.control_service("stop", s)
-                ).pack(side="left", padx=3)
+                ).pack(side="left", padx=2)
             else:
                 ctk.CTkButton(
-                    btns, text="Iniciar", width=70, height=24, fg_color="#1C3A24", hover_color=CLR_SUCCESS, font=("Segoe UI", 10),
+                    btns, text="▶ Iniciar", width=68, height=24, fg_color="#1C3A24", hover_color=CLR_SUCCESS, font=("Segoe UI", 10, "bold"),
                     command=lambda s=svc_name: self.control_service("start", s)
-                ).pack(side="left", padx=3)
+                ).pack(side="left", padx=2)
+
+        if hasattr(self, "lbl_svc_summary"):
+            self.lbl_svc_summary.configure(text=f"🟢 {running_count} ativos  •  🔴 {stopped_count} parados")
 
     def control_service(self, action, svc_name):
         self.speak(f"Executando '{action}' no serviço {svc_name}...")
@@ -2727,8 +3744,10 @@ class ShorekeeperApp(ctk.CTk):
         self.create_maintenance_card(grid_maint, 0, 1, "Verificador de Arquivos (SFC)", "Varre e recupera a integridade de arquivos protegidos.", "Iniciar SFC", self.run_sfc_tool)
         self.create_maintenance_card(grid_maint, 1, 0, "Limpeza Profunda do Sistema", "Remove cache de atualizações, relatórios e arquivos temporários.", "Limpar Disco", self.run_deep_cleanup)
         self.create_maintenance_card(grid_maint, 1, 1, "Atualizar Programas (Winget)", "Verifica e atualiza todos os aplicativos instalados no ativo.", "Winget Upgrade", self.run_winget_upgrade)
-        self.create_maintenance_card(grid_maint, 2, 0, "Agendar Verificação de Disco", "Executa Chkdsk C: /f no próximo boot da máquina.", "Agendar Chkdsk", self.run_chkdsk_tool)
-        self.create_maintenance_card(grid_maint, 2, 1, "Pontos de Restauração", "Cria checkpoints de restauração para reversão segura.", "Criar Ponto", self.create_system_restore_point)
+        self.create_maintenance_card(grid_maint, 2, 0, "Agendar Verificação de Disco", f"Agenda verificação offline de {SYSTEM_DRIVE} no próximo boot.", "Agendar Chkdsk", self.run_chkdsk_tool)
+        self.create_maintenance_card(grid_maint, 2, 1, "Pontos de Restauração", "Cria checkpoint de restauração para reversão segura.", "Criar Ponto", self.create_system_restore_point)
+        self.create_maintenance_card(grid_maint, 3, 0, "🛡️ Varredura Rápida Defender", "Executa análise rápida de malware do Windows Defender.", "Escanear PC", self.run_defender_quick_scan)
+        self.create_maintenance_card(grid_maint, 3, 1, "🌐 Reparo Completo de Rede", "Limpa DNS, tabela ARP e reinicia pilha TCP/IP.", "Reparar Rede", self.run_full_network_reset)
 
         # Terminal Integrado de Execução ao Vivo
         term_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
@@ -2873,6 +3892,21 @@ class ShorekeeperApp(ctk.CTk):
         self.log_to_console("\n[OPERACAO]: Criando Ponto de Restauracao...")
         run_cmd_async(ps_cmd, on_line=self.log_to_console, on_done=lambda c: self.speak("Ponto de restauração criado."), as_admin=True)
 
+    def run_defender_quick_scan(self):
+        mp_exe = os.path.join(os.environ.get("ProgramFiles", f"{SYSTEM_DRIVE}\\Program Files"), "Windows Defender", "MpCmdRun.exe")
+        if not os.path.isfile(mp_exe):
+            self.log_to_console("[AVISO]: Windows Defender CLI (MpCmdRun.exe) não encontrado nesta máquina.")
+            self.speak("MpCmdRun.exe não encontrado.")
+            return
+        self.speak("Executando varredura rápida do Windows Defender...")
+        self.log_to_console("\n[OPERACAO]: Windows Defender Quick Scan (-ScanType 1)")
+        run_cmd_async(f'"{mp_exe}" -Scan -ScanType 1', on_line=self.log_to_console, on_done=lambda c: self.speak("Varredura rápida do Defender concluída."), as_admin=False)
+
+    def run_full_network_reset(self):
+        self.speak("Executando limpeza de DNS, ARP e reset TCP/IP...")
+        self.log_to_console("\n[OPERACAO]: ipconfig /flushdns & arp -d * & netsh int ip reset")
+        run_cmd_async("ipconfig /flushdns & arp -d * & netsh int ip reset", on_line=self.log_to_console, on_done=lambda c: self.speak("Reparo de rede finalizado."), as_admin=True)
+
     # --------------------------------------------------------------------------
     # ABA 4: REDE & CONECTIVIDADE DO ATIVO
     # --------------------------------------------------------------------------
@@ -2886,6 +3920,36 @@ class ShorekeeperApp(ctk.CTk):
             font=ctk.CTkFont(family="Segoe UI", size=20, weight="bold"),
             text_color=CLR_ACCENT_BLUE
         ).pack(anchor="w", pady=(0, 15))
+
+        # Card de Tráfego em Tempo Real + Gateway / DNS / IP Público
+        traffic_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
+        traffic_card.pack(fill="x", pady=(0, 12))
+
+        tr_grid = ctk.CTkFrame(traffic_card, fg_color="transparent")
+        tr_grid.pack(fill="x", padx=15, pady=10)
+        for col in range(4):
+            tr_grid.grid_columnconfigure(col, weight=1)
+
+        self.net_dl_var = tk.StringVar(value="0 KB/s")
+        self.net_ul_var = tk.StringVar(value="0 KB/s")
+        self.net_gw_var = tk.StringVar(value="Gateway: --")
+        self.net_pub_var = tk.StringVar(value="Clique p/ consultar")
+
+        for col, (lbl, var, clr) in enumerate([
+            ("⬇ DOWNLOAD", self.net_dl_var, CLR_SUCCESS),
+            ("⬆ UPLOAD", self.net_ul_var, CLR_ACCENT_BLUE),
+            ("🧭 GATEWAY / DNS", self.net_gw_var, CLR_TEXT_PRIMARY),
+            ("🌍 IP PÚBLICO", self.net_pub_var, CLR_WARNING),
+        ]):
+            box = ctk.CTkFrame(tr_grid, fg_color="#0F131D", corner_radius=6, border_color="#1E2638", border_width=1)
+            box.grid(row=0, column=col, padx=4, sticky="nsew")
+            ctk.CTkLabel(box, text=lbl, font=("Segoe UI", 10, "bold"), text_color=CLR_TEXT_MUTED).pack(anchor="w", padx=10, pady=(6, 0))
+            ctk.CTkLabel(box, textvariable=var, font=("Consolas", 12, "bold"), text_color=clr).pack(anchor="w", padx=10, pady=(2, 6))
+
+        pub_bar = ctk.CTkFrame(traffic_card, fg_color="transparent")
+        pub_bar.pack(fill="x", padx=15, pady=(0, 10))
+        ctk.CTkButton(pub_bar, text="🌍 Consultar IP Público", width=155, height=26, fg_color="#1E2A40", hover_color=CLR_ACCENT_HOVER, font=("Segoe UI", 11, "bold"), command=self.lookup_public_ip).pack(side="right")
+        ctk.CTkButton(pub_bar, text="↻ Gateway/DNS", width=115, height=26, fg_color="#162030", hover_color=CLR_ACCENT_HOVER, font=("Segoe UI", 11), command=self.refresh_network_meta).pack(side="right", padx=6)
 
         # Adaptadores de Rede Físicos e Lógicos
         net_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
@@ -2931,6 +3995,25 @@ class ShorekeeperApp(ctk.CTk):
         self.ping_output.pack(fill="x", padx=15, pady=(0, 12))
         self.ping_output.insert("end", "Pronto para teste de conexão.\n")
 
+        # Teste Rápido de Porta TCP (Servidores / RDP / HTTP / SSH)
+        tcp_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
+        tcp_card.pack(fill="x", pady=(0, 12))
+        ctk.CTkLabel(tcp_card, text="🔍 TESTE DE PORTA TCP (SERVIDORES & SERVIÇOS)", font=("Segoe UI", 12, "bold"), text_color=CLR_ACCENT_BLUE).pack(anchor="w", padx=15, pady=(10, 6))
+        tcp_row = ctk.CTkFrame(tcp_card, fg_color="transparent")
+        tcp_row.pack(fill="x", padx=15, pady=(0, 10))
+
+        self.tcp_host_entry = ctk.CTkEntry(tcp_row, placeholder_text="Host ou IP (ex: 192.168.0.1 ou google.com)", height=32)
+        self.tcp_host_entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        self.tcp_host_entry.insert(0, "google.com")
+
+        self.tcp_port_entry = ctk.CTkEntry(tcp_row, placeholder_text="Porta", width=80, height=32, font=("Consolas", 12))
+        self.tcp_port_entry.pack(side="left", padx=(0, 8))
+        self.tcp_port_entry.insert(0, "443")
+
+        ctk.CTkButton(tcp_row, text="⚡ Testar Porta", width=120, height=32, fg_color=CLR_ACCENT_BLUE, hover_color=CLR_ACCENT_HOVER, font=("Segoe UI", 11, "bold"), command=self.run_tcp_port_test).pack(side="left", padx=(0, 10))
+        self.lbl_tcp_result = ctk.CTkLabel(tcp_row, text="Pronto", font=("Consolas", 11, "bold"), text_color=CLR_TEXT_MUTED)
+        self.lbl_tcp_result.pack(side="right")
+
         # Ações Rápidas de Rede
         tools_net = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
         tools_net.pack(fill="x", pady=(0, 10))
@@ -2972,6 +4055,52 @@ class ShorekeeperApp(ctk.CTk):
             sub.pack(fill="x", padx=10, pady=(0, 6))
             ctk.CTkLabel(sub, text=f"IPv4: {iface['ipv4']}", font=("Consolas", 11, "bold"), text_color=CLR_ACCENT_BLUE).pack(side="left")
             ctk.CTkLabel(sub, text=f"MAC: {iface['mac']}", font=("Consolas", 11), text_color=CLR_TEXT_MUTED).pack(side="right")
+
+    def refresh_network_meta(self):
+        def _worker():
+            meta = ThermalAndHealthCollector.get_network_gateway_dns()
+            txt = f"GW: {meta.get('gateway', 'N/A')} | DNS: {meta.get('dns', 'N/A')}"
+            try:
+                if not self._closing and self.winfo_exists():
+                    self.after(0, lambda t=txt: self.net_gw_var.set(t))
+            except Exception:
+                pass
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def lookup_public_ip(self):
+        self.net_pub_var.set("Consultando...")
+        def _worker():
+            ip = ThermalAndHealthCollector.get_public_ip()
+            try:
+                if not self._closing and self.winfo_exists():
+                    self.after(0, lambda v=ip: self.net_pub_var.set(v))
+            except Exception:
+                pass
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def run_tcp_port_test(self):
+        host = self.tcp_host_entry.get().strip()
+        port_raw = self.tcp_port_entry.get().strip()
+        if not host or not port_raw.isdigit() or not (1 <= int(port_raw) <= 65535):
+            self.lbl_tcp_result.configure(text="⚠️ Host/Porta inválidos", text_color=CLR_WARNING)
+            return
+        port = int(port_raw)
+        self.lbl_tcp_result.configure(text="⏳ Testando...", text_color=CLR_TEXT_MUTED)
+
+        def _worker():
+            t0 = time.perf_counter()
+            try:
+                with socket.create_connection((host, port), timeout=3.0):
+                    ms = int((time.perf_counter() - t0) * 1000)
+                    msg, clr = f"🟢 ABERTA ({ms} ms)", CLR_SUCCESS
+            except Exception:
+                msg, clr = "🔴 FECHADA / TIMEOUT", CLR_DANGER
+            try:
+                if not self._closing and self.winfo_exists():
+                    self.after(0, lambda m=msg, c=clr: self.lbl_tcp_result.configure(text=m, text_color=c))
+            except Exception:
+                pass
+        threading.Thread(target=_worker, daemon=True).start()
 
     def refresh_network_interfaces(self):
         self.speak("Re-escaneando adaptadores de rede físicos...")
@@ -3375,6 +4504,18 @@ class ShorekeeperApp(ctk.CTk):
             uptime_str = str(uptime_delta).split('.')[0]
             self.lbl_uptime_banner.configure(text=f"Uptime do Ativo: {uptime_str}")
 
+            # 4.5. Tráfego de Rede ao Vivo (Download / Upload)
+            now_t = time.time()
+            cur_net = psutil.net_io_counters()
+            dt = max(0.2, now_t - self.last_time)
+            if cur_net and self.last_net_io and hasattr(self, "net_dl_var"):
+                dl_bps = max(0, (cur_net.bytes_recv - self.last_net_io.bytes_recv) / dt)
+                ul_bps = max(0, (cur_net.bytes_sent - self.last_net_io.bytes_sent) / dt)
+                self.net_dl_var.set(f"{format_bytes(dl_bps)}/s")
+                self.net_ul_var.set(f"{format_bytes(ul_bps)}/s")
+            self.last_net_io = cur_net
+            self.last_time = now_t
+
             # 5. Contagem regressiva ao vivo de desligamento agendado
             if self.active_shutdown_time is not None:
                 rem = int(self.active_shutdown_time - time.time())
@@ -3407,27 +4548,38 @@ class ShorekeeperApp(ctk.CTk):
     # DIAGNÓSTICO RÁPIDO & EXPORTAÇÃO DE RELATÓRIO
     # --------------------------------------------------------------------------
     def run_quick_diagnostic(self):
-        self.speak("Iniciando varredura e diagnóstico geral do ativo...")
-        cpu = psutil.cpu_percent(interval=None)
-        mem = psutil.virtual_memory()
-        drives_alerts = []
-        for d in self.asset_data['disks']:
-            if d['percent'] > 90:
-                drives_alerts.append(f"Unidade {d['device']} ({d['percent']}% cheia)")
+        self.speak("🩺 Executando diagnóstico completo (CPU, RAM, GPU, SMART e WHEA)...")
 
-        diag_lines = [f"Status Geral do Ativo:"]
-        diag_lines.append(f"• CPU em {cpu:.1f}%")
-        diag_lines.append(f"• Memória RAM em {mem.percent:.1f}% ({format_bytes(mem.available)} livres)")
-        if drives_alerts:
-            diag_lines.append(f"• Alerta de Armazenamento: {', '.join(drives_alerts)}")
-        else:
-            diag_lines.append("• Armazenamento: Volumes dentro de níveis seguros.")
+        def _worker():
+            cpu = psutil.cpu_percent(interval=0.4)
+            mem = psutil.virtual_memory()
+            gpu = ThermalAndHealthCollector.get_gpu_telemetry()
+            whea = ThermalAndHealthCollector.get_whea_and_stability()
+            drives_alerts = [f"{d['device']} ({d['percent']}%)" for d in self.asset_data['disks'] if d['percent'] > 90]
 
-        batt = psutil.sensors_battery()
-        if batt and not batt.power_plugged and batt.percent < 20:
-            diag_lines.append("• Atenção: Nível de bateria crítico!")
+            lines = ["🩺 Diagnóstico do Ativo:"]
+            lines.append(f"• ⚡ CPU: {cpu:.1f}%  |  💾 RAM: {mem.percent:.1f}% ({format_bytes(mem.available)} livres)")
+            if gpu and gpu.get("temp_c") is not None:
+                lines.append(f"• 🎮 GPU: {gpu['temp_c']:.0f} °C (Fan {gpu.get('fan_pct', '--')}% • {gpu.get('power_w', '--')} W)")
+            w_cnt = whea.get("whea_24h", 0)
+            lines.append(f"• 🛡️ Estabilidade 24h: {'OK (0 WHEA)' if w_cnt == 0 else f'ALERTA ({w_cnt} WHEA)'}")
+            if drives_alerts:
+                lines.append(f"• ⚠️ Discos cheios: {', '.join(drives_alerts)}")
+            else:
+                lines.append("• 🟢 Armazenamento em níveis seguros.")
 
-        self.speak("\n".join(diag_lines))
+            batt = psutil.sensors_battery()
+            if batt and not batt.power_plugged and batt.percent < 20:
+                lines.append("• 🔋 Atenção: Bateria crítica!")
+
+            msg = "\n".join(lines)
+            try:
+                if not self._closing and self.winfo_exists():
+                    self.after(0, lambda m=msg: self.speak(m))
+            except Exception:
+                pass
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def export_asset_report(self):
         """Exporta a ficha técnica completa do ativo em PDF (estilizado Shorekeeper), HTML ou TXT."""

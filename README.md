@@ -31,26 +31,37 @@ O **Shorekeeper Asset Control** (`shorekeeper-asset-control`) é uma suíte desk
   - Tabelas limpas de identificação, hardware, armazenamento (**Unidade / Volume**, sistema de arquivos, capacidade, usado, livre, ocupação e status — sem gráficos poluídos) e conectividade.
   - Renderização silenciosa via Microsoft Edge / Chrome headless (com suporte também a exportação `.html` e `.txt`).
 
-### 2. ⚡ Controle Operacional do Dispositivo
-- **Ações Rápidas**: Bloquear sessão, Reiniciar Windows Explorer, Otimizar RAM, Reiniciar e Desligar com confirmação.
-- **Monitor de Processos**: Listagem em tempo real por CPU/RAM, busca por nome/PID e encerramento sob demanda.
-- **Controle de Serviços do Windows**: Status e controle (*Iniciar, Parar, Reiniciar*) de serviços essenciais (*Spooler, Windows Update, Áudio, DHCP, Windows Search, SysMain*).
-- **Atalhos Administrativos**: Gerenciador de Dispositivos, Tarefas, Discos, Rede, Serviços, Eventos, Regedit, Msconfig e assistente complementar `Shorekeeper.ps1` (instalador em lote via Ninite).
+### 2. 🌡️ Análise Térmica, Estabilidade & Saúde (NOVO)
+- **Sensores Multi-Fonte (CPU / GPU / NVMe)**:
+  - Leitura automática de **CPU** via HWiNFO64 Shared Memory, LibreHardwareMonitor/OpenHardwareMonitor WMI ou ACPI, sempre combinada com **Frequência Real de Boost (MHz)** e **% de Repouso (C-States)**.
+  - Telemetria **GPU NVIDIA nativa** (`nvidia-smi` sem exigir Admin: temperatura, % fan, consumo em Watts, utilização e VRAM).
+  - **Saúde Física dos Discos (SMART / NVMe / SSD)**: modelo, tipo, status `Healthy`, temperatura real e nível de desgaste (`Wear %`).
+- **Estabilidade de Hardware (24h)**: auditoria automática de erros **`WHEA-Logger`** e reinícios **`Kernel-Power 41`** (ideal para validar undervolt / PBO Curve Optimizer e estabilidade do ativo).
+- **Troca Rápida de Plano de Energia**: visualização de Mín/Máx CPU e troca em 1 clique entre *Equilibrado*, *Alto Desempenho* e *Economia*.
+- **Caçador de Vilões Térmicos**: identifica processos travando threads em alto uso (impedindo C-states) com destaque visual (`🔴 ≥70%` / `🟡 ≥25%`) e botões rápidos para abrir local ou finalizar.
+- **Diagnóstico Inteligente**: recomendações automáticas específicas para o hardware detectado (incluindo CPUs AMD X3D, fluxo de ar, planos de energia e SMART).
 
-### 3. 🛠 Manutenção & Reparo do Sistema
+### 3. ⚡ Controle Operacional do Dispositivo
+- **Elevação Rápida para Administrador**: badge de privilégio e botão `🛡️ Elevar` em 1 clique na barra lateral.
+- **Ações Rápidas**: Bloquear sessão, Reiniciar Windows Explorer, Otimizar RAM, Reiniciar, Desligar e **Auditor de Inicialização do Windows (Startup Manager)** para inspecionar e remover itens de inicialização (`HKCU`/`HKLM`/Pasta Startup).
+- **Monitor de Processos**: Listagem em tempo real por CPU normalizada e RAM (MB + %), busca por nome/PID e encerramento sob demanda.
+- **14 Serviços Essenciais do Windows**: busca instantânea, contador de ativos/parados, tipo de inicialização e controle (*Iniciar, Parar, Reiniciar*) de *Spooler, Windows Update, BITS, Áudio, DHCP, DNS, Wi-Fi/WLAN, Bluetooth, NTP/Horário, Windows Search, SysMain, RDP, WinRM e Firewall Defender*.
+- **Atalhos Administrativos**: Gerenciador de Dispositivos, Tarefas, Discos, Rede, Serviços, Eventos, Regedit, Msconfig e assistente complementar `Shorekeeper.ps1` (embutido no `.exe`).
+
+### 4. 🛠 Manutenção & Reparo do Sistema
 - **Console ao Vivo Embutido**: Streaming em tempo real sem abrir janelas pretas avulsas, com opções para limpar e copiar log.
-- **Rotinas Integradas**: `DISM /RestoreHealth`, `sfc /scannow`, Limpeza Profunda de Disco/Caches, Atualização de Apps via `winget`, agendamento de `chkdsk` e criação de Pontos de Restauração.
+- **Rotinas Integradas**: `DISM /RestoreHealth`, `sfc /scannow`, Limpeza Profunda de Disco/Caches, Atualização de Apps via `winget`, agendamento de verificação de disco independente de idioma (`Repair-Volume`/`chkdsk`), criação de Pontos de Restauração, **Varredura Rápida do Windows Defender (`MpCmdRun`)** e **Reparo Completo de Rede (DNS + ARP + TCP/IP)**.
 
-### 4. 🌐 Rede & Conectividade (Filtro Físico Inteligente)
-- **Foco nas Interfaces Reais do Dispositivo**: Exibe exclusivamente a **Placa de Rede Principal (Ethernet)** e a **Placa Wi-Fi (Sem Fio)** físicas.
-- Descarta automaticamente adaptadores virtuais, VPNs e interfaces de terceiros (*VirtualBox, VMware, WSL, Hyper-V, Docker, Tailscale, ZeroTier, OpenVPN, etc.*) por validação física (`Get-NetAdapter -Physical`), filtro de OUI de MAC e sub-redes virtuais.
-- Mostra status real (incluindo cabo desconectado / APIPA), IPv4, MAC, velocidade de link, teste de Ping interativo e reparos rápidos (**Flush DNS**, **Renovar DHCP** e **Reset Winsock**).
+### 5. 🌐 Rede & Conectividade (Filtro Físico + Tráfego ao Vivo)
+- **Tráfego ao Vivo (`⬇ Download` / `⬆ Upload`)**, **Gateway & DNS** e consulta sob demanda de **IP Público**.
+- **Foco nas Interfaces Reais do Dispositivo**: Exibe exclusivamente a **Placa de Rede Principal (Ethernet)** e a **Placa Wi-Fi (Sem Fio)** físicas, descartando adaptadores virtuais e VPNs.
+- **Ping Interativo + Teste Rápido de Porta TCP** (ex.: `443`, `3389`, `22`, `80` com latência em `ms`) e reparos rápidos (**Flush DNS**, **Renovar DHCP** e **Reset Winsock**).
 
-### 5. 🖴 Analisador de Armazenamento (Storage Manager)
+### 6. 🖴 Analisador de Armazenamento (Storage Manager)
 - Navegação visual por discos e diretórios com cálculo de tamanho de pastas em multi-thread (background).
-- Barras de proporção visual e exclusão segura com dupla confirmação.
+- Barras de proporção visual, proteção contra exclusão de pastas críticas do Windows e dupla confirmação.
 
-### 6. ⏱ Agendador de Energia & Gerador de Comandos para Servidores
+### 7. ⏱ Agendador de Energia & Gerador de Comandos para Servidores
 - **Gerador de Comandos `shutdown` (CLI)**:
   - Calcula o tempo exato em segundos (`/t`) para janelas de manutenção com presets rápidos (*Hoje, Amanhã, Madrugada 03:00, +30m, +1h, +2h, +4h*).
   - Suporta `/r` (reiniciar), `/s` (desligar), `/f` (forçar apps), `/m \\servidor` (remoto) e `/c "..."` (mensagem broadcast).
