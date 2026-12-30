@@ -3,15 +3,25 @@
 > **Central de Visualização de Ativos de TI, Telemetria em Tempo Real e Controle Operacional para Windows**
 
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0284C7?style=flat-square&logo=windows)
+![Version](https://img.shields.io/badge/Version-4.0%20Visual%20Cockpit-38BDF8?style=flat-square)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-38BDF8?style=flat-square&logo=python&logoColor=white)
-![UI](https://img.shields.io/badge/UI-CustomTkinter-1E293B?style=flat-square)
+![UI](https://img.shields.io/badge/UI-CustomTkinter%20%2B%20SVG%20Vector%20Engine-1E293B?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-34D399?style=flat-square)
 
 ---
 
 ## 📌 Visão Geral
 
-O **Shorekeeper Asset Control** (`shorekeeper-asset-control`) é uma suíte desktop leve e moderna para **inventário, auditoria e controle operacional de ativos Windows**. Ele transforma qualquer estação de trabalho em um ativo transparente, oferecendo telemetria ao vivo, exportação de fichas técnicas executivas em PDF, diagnósticos de rede e armazenamento, manutenção do sistema e gerador de comandos de reinicialização para servidores — tudo em uma interface escura inspirada na personagem *Shorekeeper* (Wuthering Waves).
+O **Shorekeeper Asset Control v4.0** (`shorekeeper-asset-control`) é uma suíte desktop leve e moderna para **inventário, telemetria visual em tempo real e controle operacional de ativos Windows**. Ele transforma qualquer estação de trabalho em um painel visual de alta densidade — com **49 ícones SVG vetoriais** (incluindo logotipos de marcas Windows, AMD, Intel e NVIDIA), **medidores radiais neon**, **gráficos sparkline ao vivo**, exportação executiva em PDF com SVGs inline, análise térmica e gerador de comandos de reinicialização para servidores — consumindo menos de **0,2% de CPU** em repouso.
+
+---
+
+## 🎨 Destaques Visuais (v4.0)
+- **Motor Vetorial SVG Puro (`svg_icons.py` + `assets/icons/`)**: 49 arquivos `.svg` reais renderizados com supersampling 4× via Pillow (zero dependências nativas de Cairo/GTK), com cache em memória e injeção inline automática nos relatórios HTML/PDF.
+- **Top Command Header Permanente**: Hostname, badge `v4.0`, pílulas ao vivo de CPU / RAM / GPU / Rede, Uptime e exportação PDF em 1 clique sempre visíveis em qualquer aba.
+- **Navegação em Pílulas SVG**: 6 abas organizadas (*Ativo*, *Térmica*, *Controle*, *Manutenção*, *Rede* e *Energia*) com ícones claros e feedback visual imediato.
+- **Medidores Radiais (`RadialGauge`) & Gráficos ao Vivo (`LiveSparkline`)**: Anéis neon de CPU, RAM e GPU/Bateria + histórico ao vivo de CPU, RAM, Download e Upload.
+- **Logotipos Reais de Plataforma**: Detecção automática de CPU (**AMD / Intel**), GPU (**NVIDIA / AMD / Intel**) e **Windows** exibidos com ícones vetoriais oficiais nas fichas do ativo.
 
 ---
 
@@ -109,9 +119,12 @@ pip install -r requirements.txt
 
 ```text
 shorekeeper-asset-control/
-├── ShorekeeperAssetControl.exe  # Executável único portátil (pronto para uso em qualquer Windows)
-├── main.py                      # Código-fonte principal (UI, telemetria, PDF, rede, armazenamento e agendador)
-├── Shorekeeper.ps1              # Código-fonte do assistente complementar WPF/Ninite (embutido no .exe)
+├── ShorekeeperAssetControl.exe  # Executável único portátil v4.0 (pronto para uso em qualquer Windows)
+├── main.py                      # Código-fonte principal (UI v4.0, telemetria, PDF, rede, armazenamento e agendador)
+├── svg_icons.py                 # Motor vetorial SVG 4x, IconBank, RadialGauge e LiveSparkline
+├── assets/
+│   └── icons/                   # Biblioteca com 49 ícones SVG vetoriais (embutidos no .exe)
+├── Shorekeeper.ps1              # Assistente complementar WPF/Ninite (embutido no .exe)
 ├── Shorekeeper.png              # Arte da assistente exibida na barra lateral (embutida no .exe)
 ├── Shorekeeper.ico              # Ícone multi-resolução da aplicação (embutido no .exe)
 ├── ConstruirPortatil.bat        # Script para recompilar o executável único na raiz

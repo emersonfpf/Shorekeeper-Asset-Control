@@ -88,6 +88,7 @@ echo.
     --name "ShorekeeperAssetControl" ^
     !ICON_ARGS! ^
     --collect-all customtkinter ^
+    --add-data "assets\icons;assets\icons" ^
     --add-data "Shorekeeper.png;." ^
     --add-data "Shorekeeper.ps1;." ^
     !ICON_DATA! ^

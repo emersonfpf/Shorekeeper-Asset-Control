@@ -1,7 +1,7 @@
 """
 ================================================================================
   SHOREKEEPER ASSET CONTROL // IT ASSET VIEWER & DEVICE CONTROL CENTER
-  Versão: 3.5
+  Versão: 4.0
   Descrição: Central avançada de visualização de ativos de TI, telemetria em
              tempo real, análise térmica & saúde (CPU/GPU/NVMe/WHEA), auditoria
              em PDF executivo, controle operacional do dispositivo e manutenção.
@@ -42,6 +42,8 @@ from tkinter import messagebox, filedialog
 import customtkinter as ctk
 from PIL import Image
 import psutil
+
+from svg_icons import IconBank, RadialGauge, LiveSparkline
 
 # --- Configuração de Tema e Aparência ---
 ctk.set_appearance_mode("Dark")
@@ -89,19 +91,58 @@ def apply_window_icon(window):
     except Exception:
         pass
 
-# Paleta Shorekeeper Sci-Fi
-CLR_BG_DARK = "#090B10"
-CLR_SIDEBAR = "#0D111A"
+# Paleta Shorekeeper Sci-Fi v4.0
+CLR_BG_DARK = "#080B12"
+CLR_SIDEBAR = "#0C101B"
+CLR_SURFACE = "#0F1524"
 CLR_CARD = "#131824"
-CLR_CARD_BORDER = "#1E2638"
-CLR_CARD_HOVER = "#1A2234"
+CLR_CARD_BORDER = "#1E283D"
+CLR_CARD_HOVER = "#1A2336"
 CLR_ACCENT_BLUE = "#38BDF8"       # Ciano Celeste
 CLR_ACCENT_HOVER = "#0284C7"
+CLR_VIOLET = "#A78BFA"
 CLR_TEXT_PRIMARY = "#F1F5F9"
 CLR_TEXT_MUTED = "#94A3B8"
 CLR_SUCCESS = "#34D399"
 CLR_WARNING = "#FBBF24"
 CLR_DANGER = "#F87171"
+
+# Cores oficiais de plataforma / hardware
+CLR_BRAND_WIN = "#00ADEF"
+CLR_BRAND_AMD = "#ED1C24"
+CLR_BRAND_INTEL = "#0071C5"
+CLR_BRAND_NVIDIA = "#76B900"
+
+
+def detect_cpu_brand(cpu_name):
+    low = (cpu_name or "").lower()
+    if "amd" in low or "ryzen" in low or "epyc" in low or "athlon" in low:
+        return "brand_amd", CLR_BRAND_AMD
+    if "intel" in low or "core" in low or "xeon" in low:
+        return "brand_intel", CLR_BRAND_INTEL
+    return "cpu", CLR_ACCENT_BLUE
+
+
+def detect_gpu_brand(gpus):
+    joined = " ".join(gpus or []).lower()
+    if "nvidia" in joined or "geforce" in joined or "rtx" in joined or "gtx" in joined or "quadro" in joined:
+        return "brand_nvidia", CLR_BRAND_NVIDIA
+    if "amd" in joined or "radeon" in joined:
+        return "brand_amd", CLR_BRAND_AMD
+    if "intel" in joined or "arc" in joined or "iris" in joined or "uhd" in joined:
+        return "brand_intel", CLR_BRAND_INTEL
+    return "gpu", CLR_ACCENT_BLUE
+
+
+def section_title(parent, icon_name, title, color=CLR_ACCENT_BLUE, font_size=13, pady=(12, 6), padx=15):
+    """Cabeçalho visual com ícone SVG vetorial + título conciso."""
+    bar = ctk.CTkFrame(parent, fg_color="transparent")
+    bar.pack(fill="x", padx=padx, pady=pady)
+    ico = IconBank.get(icon_name, size=17, color=color)
+    if ico:
+        ctk.CTkLabel(bar, text="", image=ico).pack(side="left", padx=(0, 7))
+    ctk.CTkLabel(bar, text=title, font=("Segoe UI", font_size, "bold"), text_color=color).pack(side="left")
+    return bar
 
 
 # ==============================================================================
@@ -1005,7 +1046,11 @@ class AssetCollector:
     border-left: 4px solid #0284C7;
     padding-left: 8px;
     margin: 12px 0 6px 0;
+    display: flex;
+    align-items: center;
+    break-after: avoid;
   }}
+  table {{ break-inside: avoid; }}
   /* Tabelas */
   table.doc-table, table.data-table {{
     width: 100%;
@@ -1110,11 +1155,11 @@ class AssetCollector:
   <!-- Masthead -->
   <div class="masthead">
     <div>
-      <div class="doc-title">FICHA TÉCNICA E AUDITORIA DO ATIVO</div>
-      <div class="doc-sub">Shorekeeper IT Asset Management & Control System</div>
+      <div class="doc-title">{IconBank.inline_svg('sparkles', 16, '#38BDF8')}FICHA TÉCNICA E AUDITORIA DO ATIVO</div>
+      <div class="doc-sub">Shorekeeper IT Asset Management &amp; Control System v4.0</div>
     </div>
     <div class="masthead-meta">
-      <div><span class="tag-badge">TAG: {esc(d.get('serial_number', 'N/A'))}</span></div>
+      <div><span class="tag-badge">{IconBank.inline_svg('tag', 10, '#FFFFFF')}TAG: {esc(d.get('serial_number', 'N/A'))}</span></div>
       <div><strong>Documento:</strong> SHK-DOC-{report_sig}</div>
       <div><strong>Data de Emissão:</strong> {esc(now_str)}</div>
       <div><strong>Tempo de Atividade (Uptime):</strong> {esc(uptime_str)}</div>
@@ -1122,7 +1167,7 @@ class AssetCollector:
   </div>
 
   <!-- 1. Identificação Geral & Sistema -->
-  <div class="section-header">1. IDENTIFICAÇÃO DO DISPOSITIVO & SISTEMA OPERACIONAL</div>
+  <div class="section-header">{IconBank.inline_svg('brand_windows', 13, '#0284C7')}1. IDENTIFICAÇÃO DO DISPOSITIVO &amp; SISTEMA OPERACIONAL</div>
   <table class="doc-table">
     <tr>
       <td class="col-lbl">Tag (Service Tag)</td>
@@ -1163,7 +1208,7 @@ class AssetCollector:
   </table>
 
   <!-- 2. Hardware & Processamento -->
-  <div class="section-header">2. ESPECIFICAÇÕES DE HARDWARE & PROCESSAMENTO</div>
+  <div class="section-header">{IconBank.inline_svg(detect_cpu_brand(d.get('cpu_name', ''))[0], 13, '#0284C7')}2. ESPECIFICAÇÕES DE HARDWARE &amp; PROCESSAMENTO</div>
   <table class="doc-table">
     <tr>
       <td class="col-lbl" style="width:20%;">Processador (CPU)</td>
@@ -1180,7 +1225,7 @@ class AssetCollector:
   </table>
 
   <!-- 3. Armazenamento Local -->
-  <div class="section-header">3. UNIDADES DE ARMAZENAMENTO LOCAL</div>
+  <div class="section-header">{IconBank.inline_svg('harddrive', 13, '#0284C7')}3. UNIDADES DE ARMAZENAMENTO LOCAL</div>
   <table class="data-table">
     <thead>
       <tr>
@@ -1199,7 +1244,7 @@ class AssetCollector:
   </table>
 
   <!-- 4. Rede & Conectividade -->
-  <div class="section-header">4. CONECTIVIDADE & ADAPTADORES DE REDE DO DISPOSITIVO</div>
+  <div class="section-header">{IconBank.inline_svg('globe', 13, '#0284C7')}4. CONECTIVIDADE &amp; ADAPTADORES DE REDE DO DISPOSITIVO</div>
   <table class="data-table">
     <thead>
       <tr>
@@ -1217,7 +1262,7 @@ class AssetCollector:
   </table>
 
   <!-- 5. Saúde Térmica, Estabilidade & SMART -->
-  <div class="section-header">5. SAÚDE TÉRMICA, ENERGIA, ESTABILIDADE & DISCOS FÍSICOS (SMART)</div>
+  <div class="section-header">{IconBank.inline_svg('thermometer', 13, '#0284C7')}5. SAÚDE TÉRMICA, ENERGIA, ESTABILIDADE &amp; DISCOS FÍSICOS (SMART)</div>
   <table class="doc-table">
     <tr>
       <td class="col-lbl">Plano de Energia</td>
@@ -1860,10 +1905,13 @@ class StartupManagerWindow(ctk.CTkToplevel):
 
         top = ctk.CTkFrame(self, fg_color="transparent")
         top.pack(fill="x", padx=18, pady=(16, 10))
+        ico_start = IconBank.get("rocket", size=20, color=CLR_ACCENT_BLUE)
         ctk.CTkLabel(
             top,
-            text="🚀 PROGRAMAS NA INICIALIZAÇÃO DO WINDOWS",
-            font=ctk.CTkFont(family="Segoe UI", size=17, weight="bold"),
+            text=" INICIALIZAÇÃO DO WINDOWS",
+            image=ico_start,
+            compound="left",
+            font=ctk.CTkFont(family="Segoe UI", size=16, weight="bold"),
             text_color=CLR_ACCENT_BLUE
         ).pack(side="left")
 
@@ -1872,13 +1920,17 @@ class StartupManagerWindow(ctk.CTkToplevel):
 
         bar = ctk.CTkFrame(self, fg_color="transparent")
         bar.pack(fill="x", padx=18, pady=(0, 10))
-        self.search_entry = ctk.CTkEntry(bar, placeholder_text="🔍 Filtrar por nome ou caminho...", height=34)
+        self.search_entry = ctk.CTkEntry(bar, placeholder_text="Filtrar por nome ou caminho...", height=34, corner_radius=8, fg_color=CLR_SURFACE, border_color=CLR_CARD_BORDER, border_width=1)
         self.search_entry.pack(side="left", fill="x", expand=True, padx=(0, 10))
         self.search_entry.bind("<KeyRelease>", lambda e: self.render_items())
 
-        ctk.CTkButton(bar, text="↻ Atualizar", width=100, height=34, fg_color="#1E2A40", hover_color=CLR_ACCENT_HOVER, command=self.load_items).pack(side="right")
+        ctk.CTkButton(
+            bar, text=" Atualizar", image=IconBank.get("refresh", 14, CLR_TEXT_PRIMARY), compound="left",
+            width=106, height=34, corner_radius=8, fg_color="#1E2A40", hover_color=CLR_ACCENT_HOVER,
+            command=self.load_items
+        ).pack(side="right")
 
-        self.list_frame = ctk.CTkScrollableFrame(self, fg_color=CLR_SIDEBAR, corner_radius=8)
+        self.list_frame = ctk.CTkScrollableFrame(self, fg_color=CLR_SIDEBAR, corner_radius=10)
         self.list_frame.pack(fill="both", expand=True, padx=18, pady=(0, 18))
 
         self.load_items()
@@ -1916,7 +1968,8 @@ class StartupManagerWindow(ctk.CTkToplevel):
             btns = ctk.CTkFrame(row, fg_color="transparent")
             btns.pack(side="right", padx=10, pady=8)
             ctk.CTkButton(
-                btns, text="🗑", width=34, height=28, fg_color="#3A1C1C", hover_color=CLR_DANGER,
+                btns, text="", image=IconBank.get("trash", 14, "#FCA5A5"), width=34, height=28,
+                corner_radius=7, fg_color="#3A1C1C", hover_color=CLR_DANGER,
                 command=lambda it=item: self.remove_item(it)
             ).pack(side="right")
 
@@ -1977,19 +2030,24 @@ class StorageManager(ctk.CTkToplevel):
 
         ctk.CTkLabel(
             self.sidebar_frame,
-            text="DISCOS DO ATIVO",
-            font=ctk.CTkFont(family="Segoe UI", size=18, weight="bold"),
+            text=" DISCOS",
+            image=IconBank.get("harddrive", 18, CLR_ACCENT_BLUE),
+            compound="left",
+            font=ctk.CTkFont(family="Segoe UI", size=16, weight="bold"),
             text_color=CLR_ACCENT_BLUE
-        ).grid(row=0, column=0, padx=20, pady=(20, 10))
+        ).grid(row=0, column=0, padx=20, pady=(20, 10), sticky="w")
 
         self.refresh_btn = ctk.CTkButton(
             self.sidebar_frame,
-            text="↻ Atualizar Unidades",
+            text=" Atualizar Unidades",
+            image=IconBank.get("refresh", 14, CLR_TEXT_PRIMARY),
+            compound="left",
             command=self.carregar_discos,
             fg_color="#1E2638",
             hover_color=CLR_ACCENT_HOVER,
             border_color="#304060",
-            border_width=1
+            border_width=1,
+            corner_radius=8
         )
         self.refresh_btn.grid(row=1, column=0, padx=15, pady=10, sticky="ew")
 
@@ -2006,14 +2064,14 @@ class StorageManager(ctk.CTkToplevel):
         self.nav_frame = ctk.CTkFrame(self.main_frame, fg_color="transparent")
         self.nav_frame.grid(row=0, column=0, sticky="ew", pady=(0, 10))
 
-        self.path_entry = ctk.CTkEntry(self.nav_frame, placeholder_text="Caminho do diretório...", height=38, font=("Consolas", 12))
+        self.path_entry = ctk.CTkEntry(self.nav_frame, placeholder_text="Caminho do diretório...", height=38, font=("Consolas", 12), corner_radius=8, fg_color=CLR_SURFACE, border_color=CLR_CARD_BORDER, border_width=1)
         self.path_entry.pack(side="left", fill="x", expand=True, padx=(0, 10))
         self.path_entry.bind("<Return>", lambda e: self.navegar_entry())
 
-        btn_go = ctk.CTkButton(self.nav_frame, text="Ir", width=60, height=38, command=self.navegar_entry, fg_color=CLR_ACCENT_BLUE, hover_color=CLR_ACCENT_HOVER)
+        btn_go = ctk.CTkButton(self.nav_frame, text="Ir", width=56, height=38, corner_radius=8, command=self.navegar_entry, fg_color=CLR_ACCENT_BLUE, hover_color=CLR_ACCENT_HOVER, text_color="#06101B", font=("Segoe UI", 12, "bold"))
         btn_go.pack(side="left", padx=(0, 10))
 
-        self.search_entry = ctk.CTkEntry(self.nav_frame, placeholder_text="🔍 Filtrar itens...", width=200, height=38)
+        self.search_entry = ctk.CTkEntry(self.nav_frame, placeholder_text="Filtrar itens...", width=200, height=38, corner_radius=8, fg_color=CLR_SURFACE, border_color=CLR_CARD_BORDER, border_width=1)
         self.search_entry.pack(side="right")
         self.search_entry.bind("<KeyRelease>", lambda e: self.filtrar_lista())
 
@@ -2044,6 +2102,21 @@ class StorageManager(ctk.CTkToplevel):
         if os.path.exists(sys_drive):
             self.navegar(sys_drive)
 
+    def safe_after(self, ms, fn):
+        if self._closing:
+            return
+        def _wrapped():
+            if not self._closing:
+                try:
+                    if self.winfo_exists():
+                        fn()
+                except Exception:
+                    pass
+        try:
+            self.after(ms, _wrapped)
+        except Exception:
+            pass
+
     def on_close(self):
         self._closing = True
         self.nav_token += 1
@@ -2067,16 +2140,18 @@ class StorageManager(ctk.CTkToplevel):
                     card = ctk.CTkFrame(self.scrollable_drives, fg_color=CLR_CARD, corner_radius=6, border_color=CLR_CARD_BORDER, border_width=1)
                     card.pack(fill="x", pady=6)
 
-                    drive_title = f"🖴 Unidade {part.device}" if part.device == part.mountpoint else f"🖴 {part.device} ({part.mountpoint})"
+                    drive_title = f" Unidade {part.device}" if part.device == part.mountpoint else f" {part.device} ({part.mountpoint})"
                     btn = ctk.CTkButton(
                         card,
                         text=drive_title,
+                        image=IconBank.get("harddrive", 15, CLR_ACCENT_BLUE),
+                        compound="left",
                         command=lambda p=part.mountpoint: self.navegar(p),
                         anchor="w",
                         fg_color="transparent",
                         hover_color="#1E2638",
                         text_color=CLR_TEXT_PRIMARY,
-                        font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold")
+                        font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold")
                     )
                     btn.pack(fill="x", padx=8, pady=(8, 2))
 
@@ -2203,9 +2278,11 @@ class StorageManager(ctk.CTkToplevel):
         # Excluir
         btn_del = ctk.CTkButton(
             row,
-            text="🗑",
+            text="",
+            image=IconBank.get("trash", 14, "#FCA5A5"),
             width=32,
             height=28,
+            corner_radius=6,
             fg_color="#451A1A",
             hover_color=CLR_DANGER,
             command=lambda: self.excluir_item(path, is_folder)
@@ -2229,12 +2306,13 @@ class StorageManager(ctk.CTkToplevel):
             ratio = min(1.0, size / self.max_size_in_folder)
         progress.set(ratio)
 
-        # Nome / Ação
-        icon = "📁" if is_folder else "📄"
+        # Nome / Ação com ícone SVG
         if is_folder:
             btn_folder = ctk.CTkButton(
                 row,
-                text=f"{icon}  {name}",
+                text=f"  {name}",
+                image=IconBank.get("folder", 15, CLR_WARNING),
+                compound="left",
                 anchor="w",
                 fg_color="transparent",
                 hover_color="#1E2638",
@@ -2249,7 +2327,9 @@ class StorageManager(ctk.CTkToplevel):
         else:
             ctk.CTkLabel(
                 row,
-                text=f"{icon}  {name}",
+                text=f"  {name}",
+                image=IconBank.get("file_pdf", 14, CLR_TEXT_MUTED),
+                compound="left",
                 anchor="w",
                 padx=8,
                 text_color=CLR_TEXT_PRIMARY
@@ -2283,11 +2363,7 @@ class StorageManager(ctk.CTkToplevel):
                 if self.max_size_in_folder > 0 and bar_widget.winfo_exists():
                     bar_widget.set(min(1.0, total / self.max_size_in_folder))
 
-        try:
-            if not self._closing and self.winfo_exists():
-                self.after(0, _update)
-        except Exception:
-            pass
+        self.safe_after(0, _update)
 
     def excluir_item(self, path, is_folder):
         norm = os.path.normcase(os.path.normpath(path))
@@ -2354,67 +2430,61 @@ class ShutdownCommandGeneratorWindow(ctk.CTkToplevel):
         self.main_scroll.grid(row=0, column=0, sticky="nsew", padx=20, pady=20)
 
         # Cabeçalho
-        ctk.CTkLabel(
-            self.main_scroll,
-            text="GERADOR DE COMANDOS SHUTDOWN / REBOOT",
-            font=ctk.CTkFont(family="Segoe UI", size=18, weight="bold"),
-            text_color=CLR_ACCENT_BLUE
-        ).pack(anchor="w", pady=(0, 4))
+        section_title(self.main_scroll, "server", "GERADOR SHUTDOWN / REBOOT", color=CLR_ACCENT_BLUE, font_size=15, pady=(0, 4))
 
         ctk.CTkLabel(
             self.main_scroll,
-            text="Gere comandos exatos de temporização em segundos para janelas de manutenção de servidores.",
+            text="Calcule segundos exatos (/t) para janelas de manutenção em servidores e estações.",
             font=ctk.CTkFont(family="Segoe UI", size=11),
             text_color=CLR_TEXT_MUTED
-        ).pack(anchor="w", pady=(0, 15))
+        ).pack(anchor="w", pady=(0, 12))
 
         # Card Relógio Atual
-        now_card = ctk.CTkFrame(self.main_scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
-        now_card.pack(fill="x", pady=(0, 12))
+        now_card = ctk.CTkFrame(self.main_scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=12)
+        now_card.pack(fill="x", pady=(0, 10))
         head_now = ctk.CTkFrame(now_card, fg_color="transparent")
-        head_now.pack(fill="x", padx=15, pady=10)
-        ctk.CTkLabel(head_now, text="Data / Hora Atual de Referência:", font=("Segoe UI", 11, "bold"), text_color=CLR_TEXT_MUTED).pack(side="left")
+        head_now.pack(fill="x", padx=14, pady=10)
+        ctk.CTkLabel(head_now, text=" Referência Atual:", image=IconBank.get("clock", 15, CLR_ACCENT_BLUE), compound="left", font=("Segoe UI", 11, "bold"), text_color=CLR_TEXT_MUTED).pack(side="left")
         self.lbl_clock_now = ctk.CTkLabel(head_now, text=datetime.now().strftime("%d/%m/%Y %H:%M:%S"), font=("Consolas", 14, "bold"), text_color=CLR_TEXT_PRIMARY)
         self.lbl_clock_now.pack(side="right")
 
         # Card de Parâmetros
-        param_card = ctk.CTkFrame(self.main_scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
-        param_card.pack(fill="x", pady=(0, 12))
+        param_card = ctk.CTkFrame(self.main_scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=12)
+        param_card.pack(fill="x", pady=(0, 10))
 
-        ctk.CTkLabel(param_card, text="📅 DATA E HORA ALVO DA MANUTENÇÃO", font=("Segoe UI", 12, "bold"), text_color=CLR_ACCENT_BLUE).pack(anchor="w", padx=15, pady=(12, 8))
+        ctk.CTkLabel(param_card, text=" DATA E HORA ALVO", image=IconBank.get("clock", 14, CLR_ACCENT_BLUE), compound="left", font=("Segoe UI", 11, "bold"), text_color=CLR_ACCENT_BLUE).pack(anchor="w", padx=14, pady=(12, 8))
 
         # Inputs de Data e Hora
         inputs_box = ctk.CTkFrame(param_card, fg_color="transparent")
         inputs_box.pack(fill="x", padx=15, pady=(0, 8))
 
         ctk.CTkLabel(inputs_box, text="Data:", font=("Segoe UI", 11)).pack(side="left", padx=(0, 4))
-        now = datetime.now()
+        default_dt = (datetime.now() + timedelta(hours=1)).replace(minute=0, second=0, microsecond=0)
 
-        self.in_day = ctk.CTkEntry(inputs_box, width=44, font=("Consolas", 12))
+        self.in_day = ctk.CTkEntry(inputs_box, width=44, font=("Consolas", 12), fg_color=CLR_SURFACE, border_color=CLR_CARD_BORDER, border_width=1)
         self.in_day.pack(side="left", padx=2)
-        self.in_day.insert(0, now.strftime("%d"))
+        self.in_day.insert(0, default_dt.strftime("%d"))
 
         ctk.CTkLabel(inputs_box, text="/").pack(side="left")
-        self.in_month = ctk.CTkEntry(inputs_box, width=44, font=("Consolas", 12))
+        self.in_month = ctk.CTkEntry(inputs_box, width=44, font=("Consolas", 12), fg_color=CLR_SURFACE, border_color=CLR_CARD_BORDER, border_width=1)
         self.in_month.pack(side="left", padx=2)
-        self.in_month.insert(0, now.strftime("%m"))
+        self.in_month.insert(0, default_dt.strftime("%m"))
 
         ctk.CTkLabel(inputs_box, text="/").pack(side="left")
-        self.in_year = ctk.CTkEntry(inputs_box, width=64, font=("Consolas", 12))
+        self.in_year = ctk.CTkEntry(inputs_box, width=64, font=("Consolas", 12), fg_color=CLR_SURFACE, border_color=CLR_CARD_BORDER, border_width=1)
         self.in_year.pack(side="left", padx=2)
-        self.in_year.insert(0, now.strftime("%Y"))
+        self.in_year.insert(0, default_dt.strftime("%Y"))
 
         ctk.CTkLabel(inputs_box, text=" às ", font=("Segoe UI", 11)).pack(side="left", padx=8)
 
-        self.in_hour = ctk.CTkEntry(inputs_box, width=44, font=("Consolas", 12))
+        self.in_hour = ctk.CTkEntry(inputs_box, width=44, font=("Consolas", 12), fg_color=CLR_SURFACE, border_color=CLR_CARD_BORDER, border_width=1)
         self.in_hour.pack(side="left", padx=2)
-        next_hour = (now.hour + 1) % 24
-        self.in_hour.insert(0, f"{next_hour:02d}")
+        self.in_hour.insert(0, default_dt.strftime("%H"))
 
         ctk.CTkLabel(inputs_box, text=":").pack(side="left")
-        self.in_min = ctk.CTkEntry(inputs_box, width=44, font=("Consolas", 12))
+        self.in_min = ctk.CTkEntry(inputs_box, width=44, font=("Consolas", 12), fg_color=CLR_SURFACE, border_color=CLR_CARD_BORDER, border_width=1)
         self.in_min.pack(side="left", padx=2)
-        self.in_min.insert(0, "00")
+        self.in_min.insert(0, default_dt.strftime("%M"))
 
         # Presets de Ajuste Rápido
         preset_frame = ctk.CTkFrame(param_card, fg_color="transparent")
@@ -2436,10 +2506,10 @@ class ShutdownCommandGeneratorWindow(ctk.CTkToplevel):
             btn_p.pack(side="left", padx=2)
 
         # Opções do Comando (Servidor Remoto, Motivo, Flags)
-        opts_card = ctk.CTkFrame(self.main_scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
-        opts_card.pack(fill="x", pady=(0, 12))
+        opts_card = ctk.CTkFrame(self.main_scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=12)
+        opts_card.pack(fill="x", pady=(0, 10))
 
-        ctk.CTkLabel(opts_card, text="⚙️ OPÇÕES DO COMANDO", font=("Segoe UI", 12, "bold"), text_color=CLR_ACCENT_BLUE).pack(anchor="w", padx=15, pady=(12, 8))
+        ctk.CTkLabel(opts_card, text=" OPÇÕES DO COMANDO", image=IconBank.get("sliders", 14, CLR_ACCENT_BLUE), compound="left", font=("Segoe UI", 11, "bold"), text_color=CLR_ACCENT_BLUE).pack(anchor="w", padx=14, pady=(12, 8))
 
         row_opts1 = ctk.CTkFrame(opts_card, fg_color="transparent")
         row_opts1.pack(fill="x", padx=15, pady=(0, 8))
@@ -2448,8 +2518,12 @@ class ShutdownCommandGeneratorWindow(ctk.CTkToplevel):
         self.opt_action = ctk.CTkSegmentedButton(
             row_opts1,
             values=["Reiniciar (/r)", "Desligar (/s)", "Cancelar (/a)"],
+            fg_color=CLR_SURFACE,
+            unselected_color="#182234",
+            unselected_hover_color="#243450",
             selected_color=CLR_ACCENT_BLUE,
-            selected_hover_color=CLR_ACCENT_HOVER
+            selected_hover_color=CLR_ACCENT_HOVER,
+            text_color="#F1F5F9"
         )
         self.opt_action.pack(side="left", padx=(0, 15))
         self.opt_action.set("Reiniciar (/r)")
@@ -2474,53 +2548,63 @@ class ShutdownCommandGeneratorWindow(ctk.CTkToplevel):
         self.in_reason.bind("<KeyRelease>", lambda e: self.recalc())
 
         # Card de Resultado e Comando Gerado
-        res_card = ctk.CTkFrame(self.main_scroll, fg_color=CLR_CARD, border_color=CLR_ACCENT_BLUE, border_width=1, corner_radius=8)
-        res_card.pack(fill="x", pady=(0, 15))
+        res_card = ctk.CTkFrame(self.main_scroll, fg_color=CLR_CARD, border_color=CLR_ACCENT_BLUE, border_width=1, corner_radius=12)
+        res_card.pack(fill="x", pady=(0, 14))
 
         head_res = ctk.CTkFrame(res_card, fg_color="transparent")
-        head_res.pack(fill="x", padx=15, pady=(12, 6))
+        head_res.pack(fill="x", padx=14, pady=(12, 6))
 
-        ctk.CTkLabel(head_res, text="💻 COMANDO GERADO", font=("Segoe UI", 13, "bold"), text_color=CLR_ACCENT_BLUE).pack(side="left")
+        ctk.CTkLabel(head_res, text=" COMANDO GERADO", image=IconBank.get("terminal", 14, CLR_ACCENT_BLUE), compound="left", font=("Segoe UI", 12, "bold"), text_color=CLR_ACCENT_BLUE).pack(side="left")
         self.lbl_diff_summary = ctk.CTkLabel(head_res, text="Calculando...", font=("Segoe UI", 11, "bold"), text_color=CLR_WARNING)
         self.lbl_diff_summary.pack(side="right")
 
-        self.cmd_output = ctk.CTkEntry(res_card, font=("Consolas", 13, "bold"), height=42, text_color="#A5F3FC")
-        self.cmd_output.pack(fill="x", padx=15, pady=(0, 12))
+        self.cmd_output = ctk.CTkEntry(res_card, font=("Consolas", 13, "bold"), height=40, text_color="#A5F3FC", corner_radius=8)
+        self.cmd_output.pack(fill="x", padx=14, pady=(0, 12))
 
         # Botões de Ação
         btn_box = ctk.CTkFrame(res_card, fg_color="transparent")
-        btn_box.pack(fill="x", padx=15, pady=(0, 15))
+        btn_box.pack(fill="x", padx=14, pady=(0, 14))
 
         btn_copy = ctk.CTkButton(
             btn_box,
-            text="📋 COPIAR COMANDO",
+            text=" COPIAR COMANDO",
+            image=IconBank.get("copy", 14, "#06101B"),
+            compound="left",
             command=self.copy_command,
             fg_color=CLR_ACCENT_BLUE,
             hover_color=CLR_ACCENT_HOVER,
+            text_color="#06101B",
             height=36,
-            font=("Segoe UI", 12, "bold")
+            corner_radius=8,
+            font=("Segoe UI", 11, "bold")
         )
         btn_copy.pack(side="left", fill="x", expand=True, padx=(0, 8))
 
         btn_copy_abort = ctk.CTkButton(
             btn_box,
-            text="❌ COPIAR COMANDO CANCELAR",
+            text=" Cancelar (/a)",
+            image=IconBank.get("x_circle", 14, "#FCA5A5"),
+            compound="left",
             command=self.copy_abort_command,
             fg_color="#3A1C1C",
             hover_color=CLR_DANGER,
             height=36,
+            corner_radius=8,
             font=("Segoe UI", 11)
         )
         btn_copy_abort.pack(side="left", padx=(0, 8))
 
         btn_run_local = ctk.CTkButton(
             btn_box,
-            text="🚀 EXECUTAR NESTE ATIVO",
+            text=" Executar Local",
+            image=IconBank.get("rocket", 14, CLR_SUCCESS),
+            compound="left",
             command=self.run_locally,
             fg_color="#183626",
             hover_color=CLR_SUCCESS,
             height=36,
-            font=("Segoe UI", 11)
+            corner_radius=8,
+            font=("Segoe UI", 11, "bold")
         )
         btn_run_local.pack(side="right")
 
@@ -2655,8 +2739,10 @@ class ShorekeeperApp(ctk.CTk):
         self.setup_main_panel()
 
         # 3. Loops de Atualização e Animação
+        self.last_gpu_telemetry = None
         self.update_telemetry_loop()
         self.animate_shorekeeper_loop()
+        self.after(250, self.poll_gpu_telemetry_loop)
 
         # Atualização assíncrona da Tag apenas se ainda estiver pendente
         if self.asset_data.get("serial_number") in ("", "N/A", "Consultando via Admin..."):
@@ -2670,40 +2756,47 @@ class ShorekeeperApp(ctk.CTk):
         self.destroy()
 
     # --------------------------------------------------------------------------
-    # SIDEBAR SHOREKEEPER (PERSONA & STATUS)
+    # SIDEBAR SHOREKEEPER (PERSONA & STATUS — VISUAL SVG + BAIXÍSSIMO CPU)
     # --------------------------------------------------------------------------
     def setup_shorekeeper_sidebar(self):
-        self.sidebar = ctk.CTkFrame(self, corner_radius=0, fg_color=CLR_SIDEBAR, width=320)
+        self.sidebar = ctk.CTkFrame(self, corner_radius=0, fg_color=CLR_SIDEBAR, width=308)
         self.sidebar.grid(row=0, column=1, sticky="nsew")
-        self.sidebar.grid_rowconfigure(0, weight=1) # Espaço imagem
-        self.sidebar.grid_rowconfigure(1, weight=0) # Balão e ações
+        self.sidebar.grid_rowconfigure(0, weight=0)
+        self.sidebar.grid_rowconfigure(1, weight=1)
+        self.sidebar.grid_rowconfigure(2, weight=0)
         self.sidebar.grid_propagate(False)
+
+        # Linha superior sutil em gradiente ciano
+        ctk.CTkFrame(self.sidebar, height=3, fg_color=CLR_ACCENT_BLUE, corner_radius=0).grid(row=0, column=0, sticky="ew")
 
         # Imagem com moldura suave
         self.img_container = ctk.CTkFrame(self.sidebar, fg_color="transparent")
-        self.img_container.grid(row=0, column=0, sticky="nsew", padx=10, pady=(10, 0))
+        self.img_container.grid(row=1, column=0, sticky="nsew", padx=8, pady=(8, 0))
 
         self.img_label = ctk.CTkLabel(self.img_container, text="")
         self.img_label.pack(side="bottom", expand=True)
         self.load_shorekeeper_image()
 
         # Caixa de Diálogo Holográfica
-        self.dialogue_box = ctk.CTkFrame(self.sidebar, fg_color=CLR_CARD, border_color="#243048", border_width=1, corner_radius=10)
-        self.dialogue_box.grid(row=1, column=0, sticky="ew", padx=15, pady=(10, 15))
+        self.dialogue_box = ctk.CTkFrame(self.sidebar, fg_color=CLR_CARD, border_color="#243350", border_width=1, corner_radius=12)
+        self.dialogue_box.grid(row=2, column=0, sticky="ew", padx=14, pady=(8, 14))
 
         header_dlg = ctk.CTkFrame(self.dialogue_box, fg_color="transparent")
         header_dlg.pack(fill="x", padx=12, pady=(10, 4))
 
+        ico_core = IconBank.get("sparkles", size=14, color=CLR_ACCENT_BLUE)
+        if ico_core:
+            ctk.CTkLabel(header_dlg, text="", image=ico_core).pack(side="left", padx=(0, 5))
         ctk.CTkLabel(
             header_dlg,
-            text="SHOREKEEPER // CORE AI",
+            text="SHOREKEEPER",
             font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
             text_color=CLR_ACCENT_BLUE
         ).pack(side="left")
 
         self.status_badge = ctk.CTkLabel(
             header_dlg,
-            text="ONLINE",
+            text="● ONLINE",
             font=ctk.CTkFont(family="Consolas", size=10, weight="bold"),
             text_color=CLR_SUCCESS
         )
@@ -2711,29 +2804,33 @@ class ShorekeeperApp(ctk.CTk):
 
         self.dialogue_text = ctk.CTkLabel(
             self.dialogue_box,
-            text="Carregando matriz de telemetria...",
-            font=ctk.CTkFont(family="Segoe UI", size=13),
+            text="Inicializando sensores...",
+            font=ctk.CTkFont(family="Segoe UI", size=12),
             text_color=CLR_TEXT_PRIMARY,
-            wraplength=260,
+            wraplength=252,
             justify="left"
         )
-        self.dialogue_text.pack(anchor="w", padx=12, pady=(0, 12))
+        self.dialogue_text.pack(anchor="w", padx=12, pady=(2, 10))
 
-        # Botões de Ação na Sidebar
+        # Botões de Ação na Sidebar com ícones SVG nítidos
         actions_frame = ctk.CTkFrame(self.dialogue_box, fg_color="transparent")
         actions_frame.pack(fill="x", padx=10, pady=(0, 10))
 
         # Badge de privilégio + botão de elevação 1-clique
-        priv_row = ctk.CTkFrame(actions_frame, fg_color="#0F131D", corner_radius=6, border_color="#1E2638", border_width=1)
-        priv_row.pack(fill="x", pady=(0, 6))
+        priv_row = ctk.CTkFrame(actions_frame, fg_color=CLR_SURFACE, corner_radius=8, border_color=CLR_CARD_BORDER, border_width=1)
+        priv_row.pack(fill="x", pady=(0, 7))
         if is_admin():
-            ctk.CTkLabel(priv_row, text="🛡️ MODO ADMINISTRADOR", font=("Consolas", 10, "bold"), text_color=CLR_SUCCESS).pack(pady=4)
+            ico_adm = IconBank.get("shield_check", size=14, color=CLR_SUCCESS)
+            ctk.CTkLabel(priv_row, text=" ADMINISTRADOR", image=ico_adm, compound="left", font=("Consolas", 10, "bold"), text_color=CLR_SUCCESS).pack(pady=5)
         else:
-            ctk.CTkLabel(priv_row, text="👤 USUÁRIO PADRÃO", font=("Consolas", 10, "bold"), text_color=CLR_WARNING).pack(side="left", padx=8, pady=4)
+            ico_usr = IconBank.get("shield_alert", size=14, color=CLR_WARNING)
+            ctk.CTkLabel(priv_row, text=" PADRÃO", image=ico_usr, compound="left", font=("Consolas", 10, "bold"), text_color=CLR_WARNING).pack(side="left", padx=8, pady=5)
             ctk.CTkButton(
                 priv_row,
-                text="🛡️ Elevar",
-                width=78,
+                text="Elevar",
+                image=IconBank.get("shield", size=13, color="#FDE68A"),
+                compound="left",
+                width=82,
                 height=22,
                 fg_color="#3B2610",
                 hover_color="#B45309",
@@ -2741,71 +2838,45 @@ class ShorekeeperApp(ctk.CTk):
                 command=self.action_elevate_admin
             ).pack(side="right", padx=5, pady=4)
 
-        btn_diag = ctk.CTkButton(
-            actions_frame,
-            text="🩺 Diagnóstico do Ativo",
-            command=self.run_quick_diagnostic,
-            fg_color="#1E2A40",
-            hover_color=CLR_ACCENT_HOVER,
-            height=30,
-            font=("Segoe UI", 11, "bold")
-        )
-        btn_diag.pack(fill="x", pady=2)
-
-        btn_thermal = ctk.CTkButton(
-            actions_frame,
-            text="🌡️ Análise Térmica & Saúde",
-            command=self.open_thermal_analysis,
-            fg_color="#2A1E38",
-            hover_color="#7C3AED",
-            border_color="#4C2E70",
-            border_width=1,
-            height=30,
-            font=("Segoe UI", 11, "bold")
-        )
-        btn_thermal.pack(fill="x", pady=2)
-
-        btn_cmd_gen = ctk.CTkButton(
-            actions_frame,
-            text="📋 Gerador Shutdown Servidores",
-            command=self.open_shutdown_calculator,
-            fg_color="#1A2B44",
-            hover_color=CLR_ACCENT_HOVER,
-            border_color="#304870",
-            border_width=1,
-            height=30,
-            font=("Segoe UI", 11, "bold")
-        )
-        btn_cmd_gen.pack(fill="x", pady=2)
-
-        btn_report = ctk.CTkButton(
-            actions_frame,
-            text="📄 Exportar Ficha (PDF)",
-            command=self.export_asset_report,
-            fg_color="#162232",
-            hover_color="#243448",
-            height=30,
-            font=("Segoe UI", 11)
-        )
-        btn_report.pack(fill="x", pady=2)
+        btn_specs = [
+            ("Diagnóstico Rápido", "heartpulse", CLR_ACCENT_BLUE, "#182438", CLR_ACCENT_HOVER, self.run_quick_diagnostic),
+            ("Análise Térmica", "thermometer", CLR_VIOLET, "#231A34", "#6D28D9", self.open_thermal_analysis),
+            ("Reboot Servidores", "server", CLR_ACCENT_BLUE, "#16243A", CLR_ACCENT_HOVER, self.open_shutdown_calculator),
+            ("Exportar Ficha PDF", "file_pdf", CLR_SUCCESS, "#142724", "#059669", self.export_asset_report),
+        ]
+        for label, ico_name, ico_clr, bg, hv, cmd in btn_specs:
+            ctk.CTkButton(
+                actions_frame,
+                text=f"  {label}",
+                image=IconBank.get(ico_name, size=15, color=ico_clr),
+                compound="left",
+                anchor="w",
+                command=cmd,
+                fg_color=bg,
+                hover_color=hv,
+                border_color="#25344E",
+                border_width=1,
+                corner_radius=8,
+                height=31,
+                font=("Segoe UI", 11, "bold")
+            ).pack(fill="x", pady=2)
 
     def action_elevate_admin(self):
         if relaunch_as_admin():
             self.on_app_close()
         else:
-            self.speak("Elevação UAC cancelada pelo usuário.")
+            self.speak("Elevação UAC cancelada.")
 
     def open_thermal_analysis(self):
-        self.tabview.set("🌡️ TÉRMICA")
+        self.select_tab("thermal")
         self.run_thermal_scan()
 
     def load_shorekeeper_image(self):
         if os.path.exists(SHOREKEEPER_IMG):
             try:
                 pil_img = Image.open(SHOREKEEPER_IMG)
-                # Mantém proporção elegante (largura máxima 300)
                 orig_w, orig_h = pil_img.size
-                ratio = min(300 / orig_w, 480 / orig_h)
+                ratio = min(286 / orig_w, 440 / orig_h)
                 new_w, new_h = int(orig_w * ratio), int(orig_h * ratio)
                 pil_img = pil_img.resize((new_w, new_h), Image.Resampling.LANCZOS)
                 self.shorekeeper_photo = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=(new_w, new_h))
@@ -2816,21 +2887,45 @@ class ShorekeeperApp(ctk.CTk):
             self.img_label.configure(text="[Avatar Shorekeeper]")
 
     def animate_shorekeeper_loop(self):
-        """Efeito respiratório sutil e otimizado para economizar CPU."""
+        """Efeito respiratório suave de baixíssimo consumo (<0.2% CPU; pausa minimizado)."""
         if self._closing or not self.winfo_exists():
             return
-        self.breath_phase += 0.08
-        offset = int(4 * (0.5 * (1 + math.sin(self.breath_phase))))
         try:
-            self.img_label.pack_configure(pady=(0, offset))
+            if self.state() != "iconic":
+                self.breath_phase += 0.16
+                offset = int(3 * (0.5 * (1 + math.sin(self.breath_phase))))
+                if getattr(self, "_last_breath_offset", -1) != offset:
+                    self._last_breath_offset = offset
+                    self.img_label.pack_configure(pady=(0, offset))
         except Exception:
             pass
-        self.after(60, self.animate_shorekeeper_loop)
+        self.after(200, self.animate_shorekeeper_loop)
+
+    def safe_after(self, ms, fn):
+        """Agenda callback na thread principal do Tkinter com segurança (pode ser chamado de worker threads)."""
+        if self._closing:
+            return
+        def _wrapped():
+            if not self._closing:
+                try:
+                    if self.winfo_exists():
+                        fn()
+                except Exception:
+                    pass
+        try:
+            self.after(ms, _wrapped)
+        except Exception:
+            pass
 
     def speak(self, message):
-        """Atualiza a fala da Shorekeeper com segurança."""
-        if not self._closing and hasattr(self, "dialogue_text") and self.dialogue_text.winfo_exists():
-            self.dialogue_text.configure(text=message)
+        """Atualiza a fala da Shorekeeper com segurança a partir de qualquer thread."""
+        def _apply():
+            if not self._closing and hasattr(self, "dialogue_text") and self.dialogue_text.winfo_exists():
+                self.dialogue_text.configure(text=message)
+        if threading.current_thread() is threading.main_thread():
+            _apply()
+        else:
+            self.safe_after(0, _apply)
 
     def initial_greeting(self):
         hour = datetime.now().hour
@@ -2838,37 +2933,125 @@ class ShorekeeperApp(ctk.CTk):
         user = self.asset_data.get("username", "Rover")
         host = self.asset_data.get("hostname", "dispositivo")
         tag = self.asset_data.get("serial_number", "")
-        tag_str = f" [Tag: {tag}]" if tag and tag not in ["N/A", "Consultando via Admin..."] else ""
-        priv_str = "Modo Administrador" if is_admin() else "Modo Usuário Padrão"
-        self.speak(f"{periodo}, {user}.\nEstou monitorando o ativo '{host}'{tag_str}.\n({priv_str}) — Sensores e controles ativos.")
+        tag_str = f" • Tag {tag}" if tag and tag not in ["N/A", "Consultando via Admin...", "N/A (Sem Tag BIOS)"] else ""
+        self.speak(f"{periodo}, {user}.\nAtivo '{host}'{tag_str}\nSensores e controles prontos.")
 
     # --------------------------------------------------------------------------
-    # PAINEL PRINCIPAL & ABAS
+    # PAINEL PRINCIPAL: BARRA DE COMANDO + NAVEGAÇÃO SVG EM PÍLULAS
     # --------------------------------------------------------------------------
     def setup_main_panel(self):
         self.main_container = ctk.CTkFrame(self, fg_color="transparent")
-        self.main_container.grid(row=0, column=0, sticky="nsew", padx=15, pady=15)
-        self.main_container.grid_rowconfigure(0, weight=1)
+        self.main_container.grid(row=0, column=0, sticky="nsew", padx=(14, 10), pady=12)
+        self.main_container.grid_rowconfigure(0, weight=0)  # Top Command Bar
+        self.main_container.grid_rowconfigure(1, weight=0)  # SVG Pill Navigation
+        self.main_container.grid_rowconfigure(2, weight=1)  # Tab Content Surface
         self.main_container.grid_columnconfigure(0, weight=1)
 
-        self.tabview = ctk.CTkTabview(
-            self.main_container,
-            fg_color=CLR_SIDEBAR,
-            segmented_button_selected_color=CLR_ACCENT_BLUE,
-            segmented_button_selected_hover_color=CLR_ACCENT_HOVER,
-            segmented_button_unselected_color="#141824",
-            segmented_button_unselected_hover_color="#1E2638",
-            text_color="#FFFFFF"
-        )
-        self.tabview.grid(row=0, column=0, sticky="nsew")
+        # 1. Top Command Header com telemetria permanente
+        hdr = ctk.CTkFrame(self.main_container, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=12, height=52)
+        hdr.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        hdr.pack_propagate(False)
 
-        # Definição das Abas de Controle e Noção do Dispositivo (ícones claros e títulos curtos)
-        self.tab_asset = self.tabview.add("📊 ATIVO")
-        self.tab_thermal = self.tabview.add("🌡️ TÉRMICA")
-        self.tab_control = self.tabview.add("⚡ CONTROLE")
-        self.tab_maint = self.tabview.add("🛠 MANUTENÇÃO")
-        self.tab_net = self.tabview.add("🌐 REDE")
-        self.tab_power = self.tabview.add("⏱ ENERGIA")
+        left_brand = ctk.CTkFrame(hdr, fg_color="transparent")
+        left_brand.pack(side="left", padx=12)
+        ico_brand = IconBank.get("sparkles", size=18, color=CLR_ACCENT_BLUE)
+        if ico_brand:
+            ctk.CTkLabel(left_brand, text="", image=ico_brand).pack(side="left", padx=(0, 6))
+        ctk.CTkLabel(left_brand, text=self.asset_data.get("hostname", "SHOREKEEPER"), font=("Segoe UI", 14, "bold"), text_color=CLR_TEXT_PRIMARY).pack(side="left")
+        ctk.CTkLabel(left_brand, text=" v4.0 ", font=("Consolas", 10, "bold"), text_color=CLR_ACCENT_BLUE, fg_color="#112238", corner_radius=6).pack(side="left", padx=(8, 0))
+
+        # Mini-pílulas de telemetria sempre visíveis
+        strip = ctk.CTkFrame(hdr, fg_color="transparent")
+        strip.pack(side="left", padx=14)
+        self.hdr_cpu_var = tk.StringVar(value="0%")
+        self.hdr_ram_var = tk.StringVar(value="0%")
+        self.hdr_gpu_var = tk.StringVar(value="-- °C")
+        self.hdr_net_var = tk.StringVar(value="0 KB/s")
+        for ico_n, var, clr in [
+            ("cpu", self.hdr_cpu_var, CLR_ACCENT_BLUE),
+            ("memory", self.hdr_ram_var, CLR_VIOLET),
+            ("gpu", self.hdr_gpu_var, CLR_SUCCESS),
+            ("download", self.hdr_net_var, CLR_WARNING),
+        ]:
+            pill = ctk.CTkFrame(strip, fg_color=CLR_SURFACE, corner_radius=8, border_color="#1C273D", border_width=1)
+            pill.pack(side="left", padx=3)
+            ico = IconBank.get(ico_n, size=13, color=clr)
+            ctk.CTkLabel(pill, text="", image=ico).pack(side="left", padx=(7, 3), pady=4)
+            ctk.CTkLabel(pill, textvariable=var, font=("Consolas", 11, "bold"), text_color=CLR_TEXT_PRIMARY).pack(side="left", padx=(0, 8), pady=4)
+
+        # Ações rápidas no cabeçalho
+        right_hdr = ctk.CTkFrame(hdr, fg_color="transparent")
+        right_hdr.pack(side="right", padx=10)
+        self.lbl_uptime_banner = ctk.CTkLabel(right_hdr, text="00:00:00", image=IconBank.get("clock", size=13, color=CLR_TEXT_MUTED), compound="left", font=("Consolas", 11), text_color=CLR_TEXT_MUTED)
+        self.lbl_uptime_banner.pack(side="left", padx=(0, 10))
+        ctk.CTkButton(
+            right_hdr,
+            text=" PDF",
+            image=IconBank.get("file_pdf", size=14, color="#FFFFFF"),
+            compound="left",
+            width=78,
+            height=30,
+            corner_radius=8,
+            fg_color=CLR_ACCENT_HOVER,
+            hover_color=CLR_ACCENT_BLUE,
+            font=("Segoe UI", 11, "bold"),
+            command=self.export_asset_report
+        ).pack(side="right")
+
+        # 2. Barra de Navegação Moderna em Pílulas com Ícones SVG
+        self.nav_bar = ctk.CTkFrame(self.main_container, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=12)
+        self.nav_bar.grid(row=1, column=0, sticky="ew", pady=(0, 8))
+
+        self.tabs_host = ctk.CTkFrame(self.main_container, fg_color=CLR_SIDEBAR, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=12)
+        self.tabs_host.grid(row=2, column=0, sticky="nsew")
+        self.tabs_host.grid_rowconfigure(0, weight=1)
+        self.tabs_host.grid_columnconfigure(0, weight=1)
+
+        nav_items = [
+            ("asset", "Ativo", "dashboard"),
+            ("thermal", "Térmica", "thermometer"),
+            ("control", "Controle", "sliders"),
+            ("maint", "Manutenção", "wrench"),
+            ("net", "Rede", "globe"),
+            ("power", "Energia", "clock"),
+        ]
+        self.nav_buttons = {}
+        self.tab_frames = {}
+        self.active_tab_key = None
+
+        for col, (key, title, ico_name) in enumerate(nav_items):
+            self.nav_bar.grid_columnconfigure(col, weight=1)
+            btn = ctk.CTkButton(
+                self.nav_bar,
+                text=f" {title}",
+                image=IconBank.get(ico_name, size=16, color=CLR_TEXT_MUTED),
+                compound="left",
+                height=36,
+                corner_radius=9,
+                fg_color="transparent",
+                hover_color="#1A2438",
+                text_color=CLR_TEXT_MUTED,
+                border_width=1,
+                border_color=CLR_CARD,
+                font=("Segoe UI", 12, "bold"),
+                command=lambda k=key: self.select_tab(k)
+            )
+            btn.grid(row=0, column=col, padx=4, pady=4, sticky="ew")
+            self.nav_buttons[key] = (btn, ico_name)
+
+            frame = ctk.CTkFrame(self.tabs_host, fg_color="transparent")
+            frame.grid(row=0, column=0, sticky="nsew", padx=4, pady=4)
+            self.tab_frames[key] = frame
+
+        self.tab_asset = self.tab_frames["asset"]
+        self.tab_thermal = self.tab_frames["thermal"]
+        self.tab_control = self.tab_frames["control"]
+        self.tab_maint = self.tab_frames["maint"]
+        self.tab_net = self.tab_frames["net"]
+        self.tab_power = self.tab_frames["power"]
+
+        # Compatibilidade para chamadas externas `tabview.set(...)`
+        self.tabview = self
 
         # Configurar cada aba
         self.build_asset_viewer_tab()
@@ -2878,182 +3061,186 @@ class ShorekeeperApp(ctk.CTk):
         self.build_network_tab()
         self.build_power_scheduler_tab()
 
-        # Coleta térmica/SMART/gateway inicial em background sem travar a abertura
+        self.select_tab("asset")
+
+        # Coleta de processos/térmica/SMART/gateway inicial em background após mainloop iniciar
+        self.after(450, self.refresh_process_table)
         self.after(700, self.run_thermal_scan)
         self.after(900, self.refresh_network_meta)
 
+    def select_tab(self, key):
+        key_map = {
+            "📊 ATIVO": "asset", "🌡️ TÉRMICA": "thermal", "⚡ CONTROLE": "control",
+            "🛠 MANUTENÇÃO": "maint", "🌐 REDE": "net", "⏱ ENERGIA": "power",
+        }
+        key = key_map.get(key, key)
+        if key not in self.tab_frames:
+            return
+        self.active_tab_key = key
+        for k, (btn, ico_name) in self.nav_buttons.items():
+            if k == key:
+                btn.configure(
+                    fg_color="#142640",
+                    border_color=CLR_ACCENT_BLUE,
+                    text_color=CLR_TEXT_PRIMARY,
+                    image=IconBank.get(ico_name, size=16, color=CLR_ACCENT_BLUE),
+                )
+            else:
+                btn.configure(
+                    fg_color="transparent",
+                    border_color=CLR_CARD,
+                    text_color=CLR_TEXT_MUTED,
+                    image=IconBank.get(ico_name, size=16, color=CLR_TEXT_MUTED),
+                )
+        self.tab_frames[key].tkraise()
+
+    def set(self, key):
+        """Alias compatível com CTkTabview.set()."""
+        self.select_tab(key)
+
     # --------------------------------------------------------------------------
-    # ABA 1: FICHA TÉCNICA DO ATIVO (ASSET VIEWER & TELEMETRIA)
+    # ABA 1: DASHBOARD VISUAL DO ATIVO (RADIAL GAUGES + SPARKLINES + MARCAS SVG)
     # --------------------------------------------------------------------------
     def build_asset_viewer_tab(self):
         scroll = ctk.CTkScrollableFrame(self.tab_asset, fg_color="transparent")
-        scroll.pack(fill="both", expand=True, padx=5, pady=5)
-
-        # Cabeçalho da Ficha
-        head = ctk.CTkFrame(scroll, fg_color="transparent")
-        head.pack(fill="x", pady=(0, 15))
-
-        ctk.CTkLabel(
-            head,
-            text="INVENTÁRIO E TELEMETRIA DO ATIVO",
-            font=ctk.CTkFont(family="Segoe UI", size=20, weight="bold"),
-            text_color=CLR_ACCENT_BLUE
-        ).pack(side="left")
-
-        btn_export_head = ctk.CTkButton(
-            head,
-            text="📄 Exportar Ficha (PDF)",
-            command=self.export_asset_report,
-            fg_color="#1E2A40",
-            hover_color=CLR_ACCENT_HOVER,
-            border_color="#304870",
-            border_width=1,
-            width=150,
-            height=28,
-            font=("Segoe UI", 11, "bold")
-        )
-        btn_export_head.pack(side="right", padx=(10, 0))
-
-        self.lbl_uptime_banner = ctk.CTkLabel(
-            head,
-            text="Uptime: Calculando...",
-            font=ctk.CTkFont(family="Consolas", size=12),
-            text_color=CLR_TEXT_MUTED
-        )
-        self.lbl_uptime_banner.pack(side="right")
+        scroll.pack(fill="both", expand=True, padx=4, pady=4)
 
         d = self.asset_data
+        cpu_brand_ico, cpu_brand_clr = detect_cpu_brand(d.get("cpu_name", ""))
+        gpu_brand_ico, gpu_brand_clr = detect_gpu_brand(d.get("gpus", []))
+        chassis_ico = "laptop" if "Laptop" in d.get("chassis_type", "") else "monitor"
 
-        # 1. Cartões de Identificação do Dispositivo (Grid 2 colunas)
+        # 1. Hero Strip: 3 Medidores Radiais Neon (CPU, RAM, GPU/Energia)
+        gauges_grid = ctk.CTkFrame(scroll, fg_color="transparent")
+        gauges_grid.pack(fill="x", pady=(2, 10))
+        for col in range(3):
+            gauges_grid.grid_columnconfigure(col, weight=1)
+
+        self.gauge_cpu = RadialGauge(gauges_grid, "CPU", icon_name=cpu_brand_ico, accent=CLR_ACCENT_BLUE, size=108)
+        self.gauge_cpu.grid(row=0, column=0, padx=5, sticky="nsew")
+
+        self.gauge_ram = RadialGauge(gauges_grid, "MEMÓRIA RAM", icon_name="memory", accent=CLR_VIOLET, size=108)
+        self.gauge_ram.grid(row=0, column=1, padx=5, sticky="nsew")
+
+        self.gauge_power = RadialGauge(gauges_grid, "GPU / ENERGIA", icon_name=gpu_brand_ico, accent=CLR_SUCCESS, size=108)
+        self.gauge_power.grid(row=0, column=2, padx=5, sticky="nsew")
+
+        # 2. Gráficos Sparkline em Tempo Real (CPU + RAM)
+        spark_grid = ctk.CTkFrame(scroll, fg_color="transparent")
+        spark_grid.pack(fill="x", pady=(0, 10))
+        spark_grid.grid_columnconfigure(0, weight=1)
+        spark_grid.grid_columnconfigure(1, weight=1)
+
+        self.spark_cpu = LiveSparkline(spark_grid, "HISTÓRICO CPU (%)", icon_name="activity", color=CLR_ACCENT_BLUE, height=62)
+        self.spark_cpu.grid(row=0, column=0, padx=5, sticky="nsew")
+
+        self.spark_ram = LiveSparkline(spark_grid, "HISTÓRICO RAM (%)", icon_name="memory", color=CLR_VIOLET, height=62)
+        self.spark_ram.grid(row=0, column=1, padx=5, sticky="nsew")
+
+        # 3. Cartões de Identificação com Ícones de Marca (Windows, AMD/Intel, NVIDIA)
         info_grid = ctk.CTkFrame(scroll, fg_color="transparent")
-        info_grid.pack(fill="x", pady=(0, 15))
+        info_grid.pack(fill="x", pady=(0, 10))
         info_grid.grid_columnconfigure(0, weight=1)
         info_grid.grid_columnconfigure(1, weight=1)
 
-        # Card Dispositivo / Hardware (com Tag e Controlador de Vídeo integrados)
-        card_hw = ctk.CTkFrame(info_grid, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
-        card_hw.grid(row=0, column=0, padx=6, pady=6, sticky="nsew")
-        ctk.CTkLabel(card_hw, text="🏷️ EQUIPAMENTO & ESPECIFICAÇÕES", font=("Segoe UI", 13, "bold"), text_color=CLR_ACCENT_BLUE).pack(anchor="w", padx=15, pady=(12, 6))
+        # Card Hardware & Service Tag
+        card_hw = ctk.CTkFrame(info_grid, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=12)
+        card_hw.grid(row=0, column=0, padx=5, pady=4, sticky="nsew")
+        section_title(card_hw, chassis_ico, "HARDWARE & IDENTIFICAÇÃO", color=CLR_ACCENT_BLUE, font_size=12, pady=(10, 6))
 
-        # Linha integrada da Tag do Equipamento com botão de cópia
-        row_tag = ctk.CTkFrame(card_hw, fg_color="transparent")
-        row_tag.pack(fill="x", padx=15, pady=3)
-        ctk.CTkLabel(row_tag, text="Tag (Service Tag)", font=("Segoe UI", 11), text_color=CLR_TEXT_MUTED, width=135, anchor="w").pack(side="left")
-        self.lbl_tag_display = ctk.CTkLabel(row_tag, text=d.get('serial_number', 'N/A'), font=("Consolas", 11, "bold"), text_color="#38BDF8", anchor="w")
-        self.lbl_tag_display.pack(side="left", fill="x", expand=True)
-        btn_copy_tag = ctk.CTkButton(
-            row_tag,
-            text="📋 Copiar",
-            width=65,
-            height=22,
-            fg_color="#1E2A40",
+        # Destaque Service Tag com botão copiar SVG
+        tag_box = ctk.CTkFrame(card_hw, fg_color=CLR_SURFACE, corner_radius=8, border_color="#1D3350", border_width=1)
+        tag_box.pack(fill="x", padx=12, pady=(0, 8))
+        ico_tag = IconBank.get("tag", size=15, color=CLR_ACCENT_BLUE)
+        if ico_tag:
+            ctk.CTkLabel(tag_box, text="", image=ico_tag).pack(side="left", padx=(10, 6), pady=6)
+        self.lbl_tag_display = ctk.CTkLabel(tag_box, text=d.get('serial_number', 'N/A'), font=("Consolas", 12, "bold"), text_color=CLR_ACCENT_BLUE, anchor="w")
+        self.lbl_tag_display.pack(side="left", fill="x", expand=True, pady=6)
+        ctk.CTkButton(
+            tag_box,
+            text="",
+            image=IconBank.get("copy", size=14, color=CLR_TEXT_PRIMARY),
+            width=32,
+            height=26,
+            corner_radius=6,
+            fg_color="#1A2942",
             hover_color=CLR_ACCENT_HOVER,
-            font=("Segoe UI", 10),
             command=self.copy_service_tag
-        )
-        btn_copy_tag.pack(side="right")
+        ).pack(side="right", padx=6, pady=4)
 
         self.add_info_row(card_hw, "Fabricante", d['manufacturer'])
         self.add_info_row(card_hw, "Modelo", d['model'])
-        self.add_info_row(card_hw, "Tipo de Chassi", d['chassis_type'])
+        self.add_info_row(card_hw, "Chassi", d['chassis_type'], icon_name=chassis_ico, icon_color=CLR_TEXT_MUTED)
         self.add_info_row(card_hw, "Placa-Mãe", f"{d['motherboard_mfg']} {d['motherboard_prod']}")
-        self.add_info_row(card_hw, "Versão BIOS", f"{d['bios_version']} ({d['bios_date']})")
+        self.add_info_row(card_hw, "BIOS", f"{d['bios_version']} ({d['bios_date']})")
         gpus_str = " | ".join(d.get('gpus', [])) if d.get('gpus') else "Adaptador Padrão"
-        self.add_info_row(card_hw, "Controlador de Vídeo", gpus_str, is_last=True)
+        self.add_info_row(card_hw, "GPU", gpus_str, icon_name=gpu_brand_ico, icon_color=gpu_brand_clr, is_last=True)
 
-        # Card Sistema & Identificação
-        card_os = ctk.CTkFrame(info_grid, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
-        card_os.grid(row=0, column=1, padx=6, pady=6, sticky="nsew")
-        ctk.CTkLabel(card_os, text="💻 SISTEMA OPERACIONAL & PROCESSAMENTO", font=("Segoe UI", 13, "bold"), text_color=CLR_ACCENT_BLUE).pack(anchor="w", padx=15, pady=(12, 6))
+        # Card Sistema & Processador com logos Windows & AMD/Intel
+        card_os = ctk.CTkFrame(info_grid, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=12)
+        card_os.grid(row=0, column=1, padx=5, pady=4, sticky="nsew")
+        section_title(card_os, "brand_windows", "SISTEMA & PROCESSAMENTO", color=CLR_BRAND_WIN, font_size=12, pady=(10, 6))
 
-        self.add_info_row(card_os, "Nome do Host", d['hostname'])
-        self.add_info_row(card_os, "Usuário / Domínio", f"{d['username']} @ {d['userdomain']}")
-        self.add_info_row(card_os, "Sistema Operacional", d['os_display'])
-        self.add_info_row(card_os, "Build / Arquitetura", f"Build {d['os_build']} ({d['os_arch']})")
-        self.add_info_row(card_os, "Processador (CPU)", d['cpu_name'])
-        self.add_info_row(card_os, "Machine GUID", d['machine_guid'], is_last=True)
+        self.add_info_row(card_os, "Host", d['hostname'])
+        self.add_info_row(card_os, "Usuário", f"{d['username']} @ {d['userdomain']}")
+        self.add_info_row(card_os, "Sistema", d['os_display'], icon_name="brand_windows", icon_color=CLR_BRAND_WIN)
+        self.add_info_row(card_os, "Build", f"{d['os_build']} • {d['os_arch']}")
+        self.add_info_row(card_os, "CPU", d['cpu_name'], icon_name=cpu_brand_ico, icon_color=cpu_brand_clr)
+        self.add_info_row(card_os, "Núcleos", f"{d['cpu_cores_phys']}F / {d['cpu_cores_log']}L • RAM {d['ram_total_str']}")
+        self.add_info_row(card_os, "GUID", d['machine_guid'], is_last=True)
 
-        # 2. Métricas Dinâmicas em Tempo Real (CPU, RAM, DISCO, REDE, BATERIA)
-        ctk.CTkLabel(scroll, text="RECURSOS DO ATIVO EM TEMPO REAL", font=("Segoe UI", 14, "bold"), text_color=CLR_TEXT_PRIMARY).pack(anchor="w", pady=(10, 8))
-
-        stats_grid = ctk.CTkFrame(scroll, fg_color="transparent")
-        stats_grid.pack(fill="x", pady=(0, 15))
-        stats_grid.grid_columnconfigure(0, weight=1)
-        stats_grid.grid_columnconfigure(1, weight=1)
-        stats_grid.grid_columnconfigure(2, weight=1)
-
-        # CPU Card
-        self.card_cpu_var = tk.DoubleVar(value=0.0)
-        self.card_cpu_text = tk.StringVar(value="0%")
-        self.card_cpu_sub = tk.StringVar(value=d['cpu_name'])
-        self.create_resource_card(stats_grid, 0, 0, "PROCESSADOR (CPU)", "⚡", self.card_cpu_var, self.card_cpu_text, self.card_cpu_sub)
-
-        # RAM Card
-        self.card_ram_var = tk.DoubleVar(value=0.0)
-        self.card_ram_text = tk.StringVar(value="0%")
-        self.card_ram_sub = tk.StringVar(value=f"0 / {d['ram_total_str']}")
-        self.create_resource_card(stats_grid, 0, 1, "MEMÓRIA RAM", "💾", self.card_ram_var, self.card_ram_text, self.card_ram_sub)
-
-        # Bateria / Energia Card
-        self.card_batt_var = tk.DoubleVar(value=1.0)
-        self.card_batt_text = tk.StringVar(value="100%")
-        self.card_batt_sub = tk.StringVar(value="Energia AC")
-        self.create_resource_card(stats_grid, 0, 2, "ENERGIA / BATERIA", "🔋", self.card_batt_var, self.card_batt_text, self.card_batt_sub)
-
-        # 3. Todas as Unidades de Armazenamento
-        card_storage = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
-        card_storage.pack(fill="x", pady=(0, 10))
+        # 4. Unidades de Armazenamento com Ícones SVG e Pills SMART
+        card_storage = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=12)
+        card_storage.pack(fill="x", padx=5, pady=(0, 8))
 
         head_st = ctk.CTkFrame(card_storage, fg_color="transparent")
-        head_st.pack(fill="x", padx=15, pady=(12, 6))
-        ctk.CTkLabel(head_st, text="🖴 UNIDADES DE ARMAZENAMENTO DO ATIVO", font=("Segoe UI", 13, "bold"), text_color=CLR_ACCENT_BLUE).pack(side="left")
+        head_st.pack(fill="x", padx=14, pady=(10, 6))
+        ico_hd = IconBank.get("harddrive", size=17, color=CLR_ACCENT_BLUE)
+        if ico_hd:
+            ctk.CTkLabel(head_st, text="", image=ico_hd).pack(side="left", padx=(0, 7))
+        ctk.CTkLabel(head_st, text="ARMAZENAMENTO LOCAL", font=("Segoe UI", 12, "bold"), text_color=CLR_ACCENT_BLUE).pack(side="left")
 
-        btn_open_storage = ctk.CTkButton(
+        ctk.CTkButton(
             head_st,
-            text="Abrir Analisador de Pastas",
+            text=" Pastas",
+            image=IconBank.get("folder", size=14, color=CLR_TEXT_PRIMARY),
+            compound="left",
             command=lambda: StorageManager(self),
-            fg_color="#1E2A40",
+            fg_color="#1B2A44",
             hover_color=CLR_ACCENT_HOVER,
+            width=88,
             height=26,
-            font=("Segoe UI", 11)
-        )
-        btn_open_storage.pack(side="right")
+            corner_radius=7,
+            font=("Segoe UI", 11, "bold")
+        ).pack(side="right")
 
-        btn_refresh_disks = ctk.CTkButton(
+        ctk.CTkButton(
             head_st,
-            text="↻ Atualizar",
+            text="",
+            image=IconBank.get("refresh", size=14, color=CLR_TEXT_PRIMARY),
             command=self.refresh_storage_units,
-            fg_color="#162030",
+            fg_color="#152033",
             hover_color=CLR_ACCENT_HOVER,
-            width=90,
+            width=30,
             height=26,
-            font=("Segoe UI", 11)
-        )
-        btn_refresh_disks.pack(side="right", padx=(0, 6))
+            corner_radius=7
+        ).pack(side="right", padx=(0, 6))
 
         self.drives_container = ctk.CTkFrame(card_storage, fg_color="transparent")
-        self.drives_container.pack(fill="x", padx=15, pady=(0, 12))
+        self.drives_container.pack(fill="x", padx=14, pady=(0, 10))
         self.render_storage_units()
 
-    def add_info_row(self, parent, title, value, is_last=False):
+    def add_info_row(self, parent, title, value, icon_name=None, icon_color=CLR_ACCENT_BLUE, is_last=False):
         row = ctk.CTkFrame(parent, fg_color="transparent")
-        row.pack(fill="x", padx=15, pady=3)
-        ctk.CTkLabel(row, text=title, font=("Segoe UI", 11), text_color=CLR_TEXT_MUTED, width=130, anchor="w").pack(side="left")
+        row.pack(fill="x", padx=14, pady=2)
+        ctk.CTkLabel(row, text=title, font=("Segoe UI", 11), text_color=CLR_TEXT_MUTED, width=82, anchor="w").pack(side="left")
+        if icon_name:
+            ico = IconBank.get(icon_name, size=14, color=icon_color)
+            if ico:
+                ctk.CTkLabel(row, text="", image=ico).pack(side="left", padx=(0, 5))
         ctk.CTkLabel(row, text=str(value), font=("Consolas", 11, "bold"), text_color=CLR_TEXT_PRIMARY, anchor="w").pack(side="left", fill="x", expand=True)
         if is_last:
             ctk.CTkFrame(parent, height=8, fg_color="transparent").pack()
-
-    def create_resource_card(self, parent, r, c, title, icon, var_float, var_str, var_sub):
-        card = ctk.CTkFrame(parent, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
-        card.grid(row=r, column=c, padx=6, pady=6, sticky="nsew")
-
-        ctk.CTkLabel(card, text=f"{icon} {title}", font=("Segoe UI", 12, "bold"), text_color=CLR_TEXT_MUTED).pack(anchor="w", padx=15, pady=(12, 4))
-        ctk.CTkLabel(card, textvariable=var_str, font=("Segoe UI", 26, "bold"), text_color=CLR_ACCENT_BLUE).pack(anchor="w", padx=15, pady=2)
-        
-        prog = ctk.CTkProgressBar(card, variable=var_float, height=8, progress_color=CLR_ACCENT_BLUE, border_color=CLR_CARD_BORDER)
-        prog.pack(fill="x", padx=15, pady=6)
-
-        ctk.CTkLabel(card, textvariable=var_sub, font=("Segoe UI", 10), text_color=CLR_TEXT_MUTED, wraplength=200, justify="left").pack(anchor="w", padx=15, pady=(0, 10))
 
     def refresh_storage_units(self):
         self.asset_data["disks"] = AssetCollector.get_full_asset_data().get("disks", [])
@@ -3065,131 +3252,160 @@ class ShorekeeperApp(ctk.CTk):
             w.destroy()
 
         for d in self.asset_data['disks']:
-            row = ctk.CTkFrame(self.drives_container, fg_color="#0F131D", corner_radius=6, border_color="#1A2030", border_width=1)
-            row.pack(fill="x", pady=4)
+            row = ctk.CTkFrame(self.drives_container, fg_color=CLR_SURFACE, corner_radius=8, border_color="#1C263B", border_width=1)
+            row.pack(fill="x", pady=3)
 
             top = ctk.CTkFrame(row, fg_color="transparent")
-            top.pack(fill="x", padx=10, pady=(6, 2))
+            top.pack(fill="x", padx=10, pady=(7, 3))
             disk_label = d.get('display_name', d['device'])
-            ctk.CTkLabel(top, text=f"Disco {disk_label} [{d['fstype']}]", font=("Segoe UI", 12, "bold"), text_color=CLR_TEXT_PRIMARY).pack(side="left")
-            ctk.CTkLabel(top, text=f"{format_bytes(d['free'])} livres de {format_bytes(d['total'])} ({d['percent']}%)", font=("Consolas", 11), text_color=CLR_TEXT_MUTED).pack(side="right")
+            bar_clr = CLR_DANGER if d['percent'] > 90 else (CLR_WARNING if d['percent'] > 75 else CLR_ACCENT_BLUE)
+            ico = IconBank.get("harddrive", size=15, color=bar_clr)
+            if ico:
+                ctk.CTkLabel(top, text="", image=ico).pack(side="left", padx=(0, 6))
+            ctk.CTkLabel(top, text=f"{disk_label}", font=("Segoe UI", 12, "bold"), text_color=CLR_TEXT_PRIMARY).pack(side="left")
+            ctk.CTkLabel(top, text=f" {d['fstype']} ", font=("Consolas", 9, "bold"), text_color=CLR_ACCENT_BLUE, fg_color="#132238", corner_radius=5).pack(side="left", padx=8)
+            ctk.CTkLabel(top, text=f"{format_bytes(d['free'])} livre / {format_bytes(d['total'])} ({d['percent']:.0f}%)", font=("Consolas", 11), text_color=CLR_TEXT_MUTED).pack(side="right")
 
-            pb = ctk.CTkProgressBar(row, height=6)
+            pb = ctk.CTkProgressBar(row, height=7, corner_radius=4, progress_color=bar_clr, fg_color="#1B2336")
             pb.pack(fill="x", padx=10, pady=(2, 8))
             pb.set(d['percent'] / 100)
-            if d['percent'] > 90:
-                pb.configure(progress_color=CLR_DANGER)
-            elif d['percent'] > 75:
-                pb.configure(progress_color=CLR_WARNING)
-            else:
-                pb.configure(progress_color=CLR_ACCENT_BLUE)
 
     # --------------------------------------------------------------------------
-    # ABA 1.5: ANÁLISE TÉRMICA, SAÚDE NVMe/SMART & CAÇADOR DE VILÕES DE CPU
+    # ABA 2: ANÁLISE TÉRMICA, SAÚDE NVMe/SMART & CAÇADOR DE VILÕES (SVG VISUAL)
     # --------------------------------------------------------------------------
     def build_thermal_tab(self):
         scroll = ctk.CTkScrollableFrame(self.tab_thermal, fg_color="transparent")
-        scroll.pack(fill="both", expand=True, padx=5, pady=5)
+        scroll.pack(fill="both", expand=True, padx=4, pady=4)
 
         head = ctk.CTkFrame(scroll, fg_color="transparent")
-        head.pack(fill="x", pady=(0, 12))
+        head.pack(fill="x", padx=5, pady=(2, 10))
 
+        ico_h = IconBank.get("thermometer", size=20, color=CLR_ACCENT_BLUE)
+        if ico_h:
+            ctk.CTkLabel(head, text="", image=ico_h).pack(side="left", padx=(0, 8))
         ctk.CTkLabel(
             head,
-            text="🌡️ ANÁLISE TÉRMICA, ESTABILIDADE & SAÚDE",
-            font=ctk.CTkFont(family="Segoe UI", size=19, weight="bold"),
-            text_color=CLR_ACCENT_BLUE
+            text="TÉRMICA & SAÚDE",
+            font=ctk.CTkFont(family="Segoe UI", size=17, weight="bold"),
+            text_color=CLR_TEXT_PRIMARY
         ).pack(side="left")
 
         self.btn_thermal_scan = ctk.CTkButton(
             head,
-            text="🔎 Escanear Agora",
+            text=" Escanear",
+            image=IconBank.get("refresh", size=14, color="#FFFFFF"),
+            compound="left",
             command=self.run_thermal_scan,
-            fg_color=CLR_ACCENT_BLUE,
-            hover_color=CLR_ACCENT_HOVER,
-            width=145,
+            fg_color=CLR_ACCENT_HOVER,
+            hover_color=CLR_ACCENT_BLUE,
+            width=118,
             height=30,
+            corner_radius=8,
             font=("Segoe UI", 11, "bold")
         )
         self.btn_thermal_scan.pack(side="right")
 
-        # 1. Grid de 4 KPIs Visuais (CPU/Boost, GPU, Energia, Estabilidade WHEA)
+        # 1. Grid de 4 KPIs Visuais com faixa superior colorida + ícone SVG
         kpi_grid = ctk.CTkFrame(scroll, fg_color="transparent")
-        kpi_grid.pack(fill="x", pady=(0, 12))
+        kpi_grid.pack(fill="x", pady=(0, 10))
         for col in range(4):
             kpi_grid.grid_columnconfigure(col, weight=1)
 
-        # KPI 1: CPU Temp / Boost
+        cpu_b_ico, _ = detect_cpu_brand(self.asset_data.get("cpu_name", ""))
+        gpu_b_ico, gpu_b_clr = detect_gpu_brand(self.asset_data.get("gpus", []))
+
         self.th_cpu_val = tk.StringVar(value="--")
         self.th_cpu_sub = tk.StringVar(value="Escaneando...")
-        self.th_cpu_badge = tk.StringVar(value="SENSOR")
-        self._create_thermal_kpi(kpi_grid, 0, "🔥 CPU / BOOST", self.th_cpu_val, self.th_cpu_sub, self.th_cpu_badge)
+        self.th_cpu_badge = tk.StringVar(value="CPU")
+        self._create_thermal_kpi(kpi_grid, 0, "CPU / BOOST", cpu_b_ico, CLR_ACCENT_BLUE, self.th_cpu_val, self.th_cpu_sub, self.th_cpu_badge)
 
-        # KPI 2: GPU Temp / Fan / Power
         self.th_gpu_val = tk.StringVar(value="--")
         self.th_gpu_sub = tk.StringVar(value="Escaneando...")
         self.th_gpu_badge = tk.StringVar(value="GPU")
-        self._create_thermal_kpi(kpi_grid, 1, "🎮 GPU", self.th_gpu_val, self.th_gpu_sub, self.th_gpu_badge)
+        self._create_thermal_kpi(kpi_grid, 1, "GPU", gpu_b_ico, gpu_b_clr, self.th_gpu_val, self.th_gpu_sub, self.th_gpu_badge)
 
-        # KPI 3: Plano de Energia
         self.th_pwr_val = tk.StringVar(value="--")
-        self.th_pwr_sub = tk.StringVar(value="Mín --% / Máx --%")
+        self.th_pwr_sub = tk.StringVar(value="Mín --% • Máx --%")
         self.th_pwr_badge = tk.StringVar(value="ENERGIA")
-        self._create_thermal_kpi(kpi_grid, 2, "⚡ PLANO ENERGIA", self.th_pwr_val, self.th_pwr_sub, self.th_pwr_badge)
+        self._create_thermal_kpi(kpi_grid, 2, "ENERGIA", "zap", CLR_WARNING, self.th_pwr_val, self.th_pwr_sub, self.th_pwr_badge)
 
-        # KPI 4: Estabilidade WHEA / KP41
         self.th_whea_val = tk.StringVar(value="--")
-        self.th_whea_sub = tk.StringVar(value="WHEA 24h • KP41 24h")
+        self.th_whea_sub = tk.StringVar(value="WHEA 0 • KP41 0")
         self.th_whea_badge = tk.StringVar(value="24H")
-        self._create_thermal_kpi(kpi_grid, 3, "🛡️ ESTABILIDADE", self.th_whea_val, self.th_whea_sub, self.th_whea_badge)
+        self._create_thermal_kpi(kpi_grid, 3, "ESTABILIDADE", "shield_check", CLR_SUCCESS, self.th_whea_val, self.th_whea_sub, self.th_whea_badge)
 
-        # Barra rápida de troca de Plano de Energia (1 clique)
-        pwr_bar = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
-        pwr_bar.pack(fill="x", pady=(0, 12))
+        # Barra rápida de troca de Plano de Energia (ícones SVG)
+        pwr_bar = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=10)
+        pwr_bar.pack(fill="x", padx=5, pady=(0, 10))
         pwr_inner = ctk.CTkFrame(pwr_bar, fg_color="transparent")
         pwr_inner.pack(fill="x", padx=12, pady=8)
-        ctk.CTkLabel(pwr_inner, text="⚡ Troca Rápida de Plano:", font=("Segoe UI", 11, "bold"), text_color=CLR_TEXT_MUTED).pack(side="left", padx=(0, 10))
-        ctk.CTkButton(pwr_inner, text="🍃 Equilibrado", width=120, height=26, fg_color="#163026", hover_color=CLR_SUCCESS, font=("Segoe UI", 11, "bold"), command=lambda: self.switch_power_plan("balanced")).pack(side="left", padx=4)
-        ctk.CTkButton(pwr_inner, text="🚀 Alto Desempenho", width=145, height=26, fg_color="#3B2610", hover_color="#D97706", font=("Segoe UI", 11, "bold"), command=lambda: self.switch_power_plan("high_perf")).pack(side="left", padx=4)
-        ctk.CTkButton(pwr_inner, text="🔋 Economia", width=110, height=26, fg_color="#1E2A40", hover_color=CLR_ACCENT_HOVER, font=("Segoe UI", 11, "bold"), command=lambda: self.switch_power_plan("power_saver")).pack(side="left", padx=4)
+        ico_zp = IconBank.get("zap", size=15, color=CLR_WARNING)
+        if ico_zp:
+            ctk.CTkLabel(pwr_inner, text="", image=ico_zp).pack(side="left", padx=(0, 6))
+        ctk.CTkLabel(pwr_inner, text="Plano:", font=("Segoe UI", 11, "bold"), text_color=CLR_TEXT_MUTED).pack(side="left", padx=(0, 8))
 
-        # 2. Caçador de Vilões Térmicos (Processos travando núcleos/idle)
-        culprit_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
-        culprit_card.pack(fill="x", pady=(0, 12))
-        c_head = ctk.CTkFrame(culprit_card, fg_color="transparent")
-        c_head.pack(fill="x", padx=15, pady=(10, 6))
-        ctk.CTkLabel(c_head, text="🕵️ CAÇADOR DE VILÕES TÉRMICOS (USO POR THREAD)", font=("Segoe UI", 12, "bold"), text_color=CLR_ACCENT_BLUE).pack(side="left")
-        ctk.CTkLabel(c_head, text="🔴 ≥70% Crítico  •  🟡 ≥25% Atenção", font=("Consolas", 10), text_color=CLR_TEXT_MUTED).pack(side="right")
+        self.pwr_plan_btns = {}
+        for key, lbl, ico_n, clr in [
+            ("balanced", "Equilibrado", "leaf", CLR_SUCCESS),
+            ("high_perf", "Alto Desempenho", "flame", CLR_WARNING),
+            ("power_saver", "Economia", "battery", CLR_ACCENT_BLUE),
+        ]:
+            b = ctk.CTkButton(
+                pwr_inner,
+                text=f" {lbl}",
+                image=IconBank.get(ico_n, size=14, color=clr),
+                compound="left",
+                height=28,
+                corner_radius=8,
+                fg_color=CLR_SURFACE,
+                hover_color="#1D2B42",
+                border_color=CLR_CARD_BORDER,
+                border_width=1,
+                font=("Segoe UI", 11, "bold"),
+                command=lambda k=key: self.switch_power_plan(k)
+            )
+            b.pack(side="left", padx=4)
+            self.pwr_plan_btns[key] = b
+
+        # 2. Caçador de Vilões Térmicos (com barra visual por thread)
+        culprit_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=12)
+        culprit_card.pack(fill="x", padx=5, pady=(0, 10))
+        c_head = section_title(culprit_card, "flame", "VILÕES TÉRMICOS (USO POR THREAD)", color=CLR_DANGER, font_size=12, pady=(10, 4))
+        ctk.CTkLabel(c_head, text="● ≥70% Crítico   ● ≥25% Atenção", font=("Consolas", 10), text_color=CLR_TEXT_MUTED).pack(side="right")
 
         self.culprits_container = ctk.CTkFrame(culprit_card, fg_color="transparent")
-        self.culprits_container.pack(fill="x", padx=15, pady=(0, 10))
+        self.culprits_container.pack(fill="x", padx=14, pady=(0, 10))
         ctk.CTkLabel(self.culprits_container, text="Aguardando varredura...", text_color=CLR_TEXT_MUTED, font=("Segoe UI", 11)).pack(anchor="w", pady=6)
 
         # 3. Saúde Física dos Discos (SMART / NVMe / SSD)
-        smart_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
-        smart_card.pack(fill="x", pady=(0, 12))
-        ctk.CTkLabel(smart_card, text="💾 SAÚDE FÍSICA DOS DISCOS (SMART / NVMe / SSD)", font=("Segoe UI", 12, "bold"), text_color=CLR_ACCENT_BLUE).pack(anchor="w", padx=15, pady=(10, 6))
+        smart_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=12)
+        smart_card.pack(fill="x", padx=5, pady=(0, 10))
+        section_title(smart_card, "harddrive", "SAÚDE FÍSICA SMART / NVMe", color=CLR_ACCENT_BLUE, font_size=12, pady=(10, 4))
         self.smart_container = ctk.CTkFrame(smart_card, fg_color="transparent")
-        self.smart_container.pack(fill="x", padx=15, pady=(0, 10))
+        self.smart_container.pack(fill="x", padx=14, pady=(0, 10))
         ctk.CTkLabel(self.smart_container, text="Lendo sensores SMART...", text_color=CLR_TEXT_MUTED, font=("Segoe UI", 11)).pack(anchor="w", pady=6)
 
-        # 4. Diagnóstico Inteligente & Recomendações Visuais
-        rec_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
-        rec_card.pack(fill="x", pady=(0, 10))
-        ctk.CTkLabel(rec_card, text="💡 DIAGNÓSTICO INTELIGENTE", font=("Segoe UI", 12, "bold"), text_color=CLR_ACCENT_BLUE).pack(anchor="w", padx=15, pady=(10, 6))
+        # 4. Diagnóstico Inteligente
+        rec_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=12)
+        rec_card.pack(fill="x", padx=5, pady=(0, 8))
+        section_title(rec_card, "sparkles", "DIAGNÓSTICO INTELIGENTE", color=CLR_VIOLET, font_size=12, pady=(10, 4))
         self.recs_container = ctk.CTkFrame(rec_card, fg_color="transparent")
-        self.recs_container.pack(fill="x", padx=15, pady=(0, 10))
+        self.recs_container.pack(fill="x", padx=14, pady=(0, 10))
 
         self._thermal_scanning = False
 
-    def _create_thermal_kpi(self, parent, col, title, var_val, var_sub, var_badge):
-        card = ctk.CTkFrame(parent, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
-        card.grid(row=0, column=col, padx=5, pady=4, sticky="nsew")
+    def _create_thermal_kpi(self, parent, col, title, icon_name, accent, var_val, var_sub, var_badge):
+        card = ctk.CTkFrame(parent, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=12)
+        card.grid(row=0, column=col, padx=5, pady=2, sticky="nsew")
+        ctk.CTkFrame(card, height=3, fg_color=accent, corner_radius=2).pack(fill="x", padx=12, pady=(0, 4))
         top = ctk.CTkFrame(card, fg_color="transparent")
-        top.pack(fill="x", padx=12, pady=(10, 2))
-        ctk.CTkLabel(top, text=title, font=("Segoe UI", 11, "bold"), text_color=CLR_TEXT_MUTED).pack(side="left")
-        ctk.CTkLabel(top, textvariable=var_badge, font=("Consolas", 9, "bold"), text_color=CLR_ACCENT_BLUE).pack(side="right")
-        ctk.CTkLabel(card, textvariable=var_val, font=("Segoe UI", 22, "bold"), text_color=CLR_TEXT_PRIMARY).pack(anchor="w", padx=12, pady=(2, 2))
+        top.pack(fill="x", padx=12, pady=(4, 2))
+        ico = IconBank.get(icon_name, size=15, color=accent)
+        if ico:
+            ctk.CTkLabel(top, text="", image=ico).pack(side="left", padx=(0, 5))
+        ctk.CTkLabel(top, text=title, font=("Segoe UI", 10, "bold"), text_color=CLR_TEXT_MUTED).pack(side="left")
+        ctk.CTkLabel(top, textvariable=var_badge, font=("Consolas", 9, "bold"), text_color=accent).pack(side="right")
+        ctk.CTkLabel(card, textvariable=var_val, font=("Segoe UI", 21, "bold"), text_color=CLR_TEXT_PRIMARY).pack(anchor="w", padx=12, pady=(2, 2))
         ctk.CTkLabel(card, textvariable=var_sub, font=("Consolas", 10), text_color=CLR_TEXT_MUTED, wraplength=180, justify="left").pack(anchor="w", padx=12, pady=(0, 10))
 
     def switch_power_plan(self, plan_key):
@@ -3203,7 +3419,7 @@ class ShorekeeperApp(ctk.CTk):
             return
         self._thermal_scanning = True
         if hasattr(self, "btn_thermal_scan") and self.btn_thermal_scan.winfo_exists():
-            self.btn_thermal_scan.configure(state="disabled", text="⏳ Escaneando...")
+            self.btn_thermal_scan.configure(state="disabled", text=" Escaneando...")
 
         def _worker():
             try:
@@ -3222,15 +3438,10 @@ class ShorekeeperApp(ctk.CTk):
                     "whea": whea, "smart": disks_smart, "culprits": culprits, "recs": recs
                 }
                 self.last_thermal_data = payload
-                if not self._closing and self.winfo_exists():
-                    self.after(0, lambda p=payload: self._render_thermal_results(p))
+                self.safe_after(0, lambda p=payload: self._render_thermal_results(p))
             finally:
                 self._thermal_scanning = False
-                try:
-                    if not self._closing and self.winfo_exists():
-                        self.after(0, lambda: self.btn_thermal_scan.configure(state="normal", text="🔎 Escanear Agora"))
-                except Exception:
-                    pass
+                self.safe_after(0, lambda: self.btn_thermal_scan.configure(state="normal", text=" Escanear"))
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -3252,200 +3463,224 @@ class ShorekeeperApp(ctk.CTk):
             self.th_cpu_badge.set(cpu_t["source"].upper()[:12])
         else:
             self.th_cpu_val.set(mhz_str)
-            self.th_cpu_sub.set(f"{idle_str}\nTemp CPU via HWiNFO/LHM")
+            self.th_cpu_sub.set(f"{idle_str}\nSensor via HWiNFO/LHM")
             self.th_cpu_badge.set("BOOST")
 
-        # KPI 2: GPU
+        # KPI 2: GPU + atualiza cabeçalho e gauge da aba Ativo
         if gpu and gpu.get("temp_c") is not None:
-            self.th_gpu_val.set(f"{gpu['temp_c']:.0f} °C")
+            gt = gpu["temp_c"]
+            self.th_gpu_val.set(f"{gt:.0f} °C")
             fan_txt = f"Fan {gpu['fan_pct']:.0f}%" if gpu.get("fan_pct") is not None else "Fan Auto"
             pwr_txt = f"{gpu['power_w']:.0f} W" if gpu.get("power_w") is not None else ""
             util_txt = f"Uso {gpu['util_pct']:.0f}%" if gpu.get("util_pct") is not None else ""
-            self.th_gpu_sub.set(" • ".join(x for x in (fan_txt, pwr_txt, util_txt) if x))
+            sub_gpu = " • ".join(x for x in (fan_txt, pwr_txt, util_txt) if x)
+            self.th_gpu_sub.set(sub_gpu)
             self.th_gpu_badge.set(gpu["source"])
+            if hasattr(self, "hdr_gpu_var"):
+                self.hdr_gpu_var.set(f"{gt:.0f} °C")
+            if hasattr(self, "gauge_power") and psutil.sensors_battery() is None:
+                g_clr = CLR_DANGER if gt >= 82 else (CLR_WARNING if gt >= 68 else CLR_SUCCESS)
+                self.gauge_power.set_value(min(1.0, gt / 95.0), f"{gt:.0f}°C", sub_gpu, color=g_clr, badge="GPU")
         else:
             self.th_gpu_val.set("N/A")
-            self.th_gpu_sub.set("Sem sensor GPU dedicado")
+            self.th_gpu_sub.set("Sem sensor GPU")
             self.th_gpu_badge.set("GPU")
 
-        # KPI 3: Energia
+        # KPI 3: Energia + destaque do plano ativo
         self.th_pwr_val.set(pwr.get("name", "N/A")[:15])
         mn = f"{pwr['min_pct']}%" if pwr.get("min_pct") is not None else "--"
         mx = f"{pwr['max_pct']}%" if pwr.get("max_pct") is not None else "--"
-        self.th_pwr_sub.set(f"CPU Mín {mn} • Máx {mx}")
+        self.th_pwr_sub.set(f"Mín {mn} • Máx {mx}")
         self.th_pwr_badge.set("ATIVO")
+
+        active_guid = (pwr.get("guid") or "").lower()
+        for k, btn in getattr(self, "pwr_plan_btns", {}).items():
+            guid = ThermalAndHealthCollector.POWER_PLANS[k][0].lower()
+            if guid == active_guid:
+                btn.configure(fg_color="#16304A", border_color=CLR_ACCENT_BLUE)
+            else:
+                btn.configure(fg_color=CLR_SURFACE, border_color=CLR_CARD_BORDER)
 
         # KPI 4: Estabilidade
         w_cnt = whea.get("whea_24h", 0)
         kp_cnt = whea.get("kp41_24h", 0)
-        self.th_whea_val.set("🟢 ESTÁVEL" if (w_cnt == 0 and kp_cnt == 0) else f"🔴 {w_cnt + kp_cnt} ALERTA(S)")
+        self.th_whea_val.set("ESTÁVEL" if (w_cnt == 0 and kp_cnt == 0) else f"{w_cnt + kp_cnt} ALERTA(S)")
         self.th_whea_sub.set(f"WHEA: {w_cnt} • KP41: {kp_cnt}")
-        self.th_whea_badge.set("24H")
+        self.th_whea_badge.set("OK" if (w_cnt == 0 and kp_cnt == 0) else "ALERTA")
 
-        # Lista de vilões térmicos
+        # Lista de vilões térmicos com barra proporcional visual
         for w in self.culprits_container.winfo_children():
             w.destroy()
         culprits = data["culprits"]
         if not culprits:
-            ctk.CTkLabel(self.culprits_container, text="🟢 Nenhum processo com uso relevante de thread no momento.", font=("Segoe UI", 11), text_color=CLR_SUCCESS).pack(anchor="w", pady=6)
+            ctk.CTkLabel(
+                self.culprits_container,
+                text=" Nenhum processo impedindo repouso da CPU.",
+                image=IconBank.get("check_circle", size=15, color=CLR_SUCCESS),
+                compound="left",
+                font=("Segoe UI", 11, "bold"),
+                text_color=CLR_SUCCESS
+            ).pack(anchor="w", pady=6)
         else:
             for c in culprits:
-                sev_icon = "🔴" if c["severity"] == "crit" else ("🟡" if c["severity"] == "warn" else "🟢")
                 sev_clr = CLR_DANGER if c["severity"] == "crit" else (CLR_WARNING if c["severity"] == "warn" else CLR_SUCCESS)
-                row = ctk.CTkFrame(self.culprits_container, fg_color="#0F131D", corner_radius=6, border_color="#1E2638", border_width=1)
-                row.pack(fill="x", pady=2)
-                ctk.CTkLabel(row, text=f"{sev_icon} {c['name']}", font=("Segoe UI", 11, "bold"), text_color=CLR_TEXT_PRIMARY, anchor="w").pack(side="left", padx=10, pady=5)
-                ctk.CTkLabel(row, text=f"PID {c['pid']} • {c['ram_mb']:.0f} MB", font=("Consolas", 10), text_color=CLR_TEXT_MUTED).pack(side="left", padx=6)
+                sev_ico = "alert_triangle" if c["severity"] != "ok" else "check_circle"
+                row = ctk.CTkFrame(self.culprits_container, fg_color=CLR_SURFACE, corner_radius=8, border_color="#1C263B", border_width=1)
+                row.pack(fill="x", pady=3)
+
+                left = ctk.CTkFrame(row, fg_color="transparent")
+                left.pack(side="left", fill="x", expand=True, padx=10, pady=6)
+                top_l = ctk.CTkFrame(left, fg_color="transparent")
+                top_l.pack(fill="x")
+                ctk.CTkLabel(top_l, text=f" {c['name']}", image=IconBank.get(sev_ico, size=14, color=sev_clr), compound="left", font=("Segoe UI", 11, "bold"), text_color=CLR_TEXT_PRIMARY).pack(side="left")
+                ctk.CTkLabel(top_l, text=f"PID {c['pid']} • {c['ram_mb']:.0f} MB", font=("Consolas", 10), text_color=CLR_TEXT_MUTED).pack(side="left", padx=8)
+                ctk.CTkLabel(top_l, text=f"{c['thread_pct']:.1f}% thread", font=("Consolas", 10, "bold"), text_color=sev_clr).pack(side="right")
+
+                bar = ctk.CTkProgressBar(left, height=5, corner_radius=3, progress_color=sev_clr, fg_color="#1B2336")
+                bar.pack(fill="x", pady=(4, 0))
+                bar.set(min(1.0, c["thread_pct"] / 100.0))
 
                 ctk.CTkButton(
-                    row, text="⏹", width=30, height=24, fg_color="#3A1C1C", hover_color=CLR_DANGER,
+                    row, text="", image=IconBank.get("x_circle", size=14, color="#FCA5A5"), width=30, height=28, corner_radius=6,
+                    fg_color="#3A1C1C", hover_color=CLR_DANGER,
                     command=lambda pid=c["pid"], nm=c["name"]: self._kill_thermal_culprit(pid, nm)
-                ).pack(side="right", padx=(3, 8), pady=4)
+                ).pack(side="right", padx=(3, 8), pady=6)
                 if c.get("exe") and os.path.isfile(c["exe"]):
                     ctk.CTkButton(
-                        row, text="📂", width=30, height=24, fg_color="#1E2A40", hover_color=CLR_ACCENT_HOVER,
+                        row, text="", image=IconBank.get("folder", size=14, color=CLR_ACCENT_BLUE), width=30, height=28, corner_radius=6,
+                        fg_color="#1A2942", hover_color=CLR_ACCENT_HOVER,
                         command=lambda path=c["exe"]: subprocess.Popen(["explorer.exe", f"/select,{path}"])
-                    ).pack(side="right", padx=3, pady=4)
-                ctk.CTkLabel(row, text=f"{c['thread_pct']:.1f}% thread ({c['total_pct']:.1f}% total)", font=("Consolas", 10, "bold"), text_color=sev_clr).pack(side="right", padx=8)
+                    ).pack(side="right", padx=3, pady=6)
 
-        # Saúde SMART dos discos
+        # Saúde SMART dos discos com barra de desgaste
         for w in self.smart_container.winfo_children():
             w.destroy()
         smart_list = data["smart"]
         if not smart_list:
-            ctk.CTkLabel(self.smart_container, text="ℹ️ Sensores SMART/NVMe requerem execução como Administrador em alguns controladores.", font=("Segoe UI", 11), text_color=CLR_TEXT_MUTED).pack(anchor="w", pady=6)
+            ctk.CTkLabel(self.smart_container, text="Sensores SMART requerem modo Administrador em alguns controladores.", font=("Segoe UI", 11), text_color=CLR_TEXT_MUTED).pack(anchor="w", pady=6)
         else:
             for d in smart_list:
                 healthy = str(d.get("health", "")).lower() == "healthy"
-                pill_icon = "🟢" if healthy else "🔴"
-                temp_str = f"🌡️ {d['temp_c']} °C" if d.get("temp_c") else "🌡️ --"
-                wear_str = f"Desgaste {d['wear_pct']}%" if d.get("wear_pct") is not None else "Desgaste --"
-                row = ctk.CTkFrame(self.smart_container, fg_color="#0F131D", corner_radius=6, border_color="#1E2638", border_width=1)
-                row.pack(fill="x", pady=2)
-                ctk.CTkLabel(row, text=f"{pill_icon} {d['name']} ({d.get('media', 'Disk')} • {d.get('size_gb', 0)} GB)", font=("Segoe UI", 11, "bold"), text_color=CLR_TEXT_PRIMARY).pack(side="left", padx=10, pady=6)
-                ctk.CTkLabel(row, text=f"{d.get('health', 'N/A')}  •  {temp_str}  •  {wear_str}", font=("Consolas", 10, "bold"), text_color=(CLR_SUCCESS if healthy else CLR_DANGER)).pack(side="right", padx=10)
+                clr = CLR_SUCCESS if healthy else CLR_DANGER
+                temp_str = f"{d['temp_c']} °C" if d.get("temp_c") else "-- °C"
+                wear_pct = d.get("wear_pct")
+                wear_str = f"Desgaste {wear_pct}%" if wear_pct is not None else "Desgaste --"
+                row = ctk.CTkFrame(self.smart_container, fg_color=CLR_SURFACE, corner_radius=8, border_color="#1C263B", border_width=1)
+                row.pack(fill="x", pady=3)
+                ctk.CTkLabel(row, text=f" {d['name']}", image=IconBank.get("harddrive", size=16, color=clr), compound="left", font=("Segoe UI", 11, "bold"), text_color=CLR_TEXT_PRIMARY).pack(side="left", padx=10, pady=8)
+                ctk.CTkLabel(row, text=f" {d.get('media', 'SSD')} • {d.get('size_gb', 0)} GB ", font=("Consolas", 10), text_color=CLR_TEXT_MUTED, fg_color="#141C2E", corner_radius=5).pack(side="left", padx=4)
+                ctk.CTkLabel(row, text=f" {d.get('health', 'N/A')} ", font=("Consolas", 10, "bold"), text_color=clr, fg_color=("#122B23" if healthy else "#3A1C1C"), corner_radius=6).pack(side="right", padx=(4, 10), pady=6)
+                ctk.CTkLabel(row, text=f" {temp_str}", image=IconBank.get("thermometer", size=13, color=CLR_WARNING), compound="left", font=("Consolas", 10, "bold"), text_color=CLR_TEXT_PRIMARY).pack(side="right", padx=8)
+                ctk.CTkLabel(row, text=wear_str, font=("Consolas", 10), text_color=CLR_TEXT_MUTED).pack(side="right", padx=8)
 
-        # Recomendações visuais
+        # Recomendações visuais com ícones SVG
         for w in self.recs_container.winfo_children():
             w.destroy()
-        for icon, color, text in data["recs"]:
-            row = ctk.CTkFrame(self.recs_container, fg_color="#0F131D", corner_radius=6)
+        ico_map = {"🔴": "alert_triangle", "🟡": "alert_triangle", "🟢": "check_circle", "⚡": "zap", "🍃": "leaf", "🛡️": "shield_check", "❄️": "thermometer", "💨": "check_circle", "🔥": "flame", "🚨": "shield_alert", "🌡️": "thermometer", "⚠️": "alert_triangle"}
+        for emoji_key, color, text in data["recs"]:
+            svg_name = ico_map.get(emoji_key, "sparkles")
+            row = ctk.CTkFrame(self.recs_container, fg_color=CLR_SURFACE, corner_radius=8)
             row.pack(fill="x", pady=2)
-            ctk.CTkLabel(row, text=f"{icon}  {text}", font=("Segoe UI", 11), text_color=color, anchor="w", justify="left", wraplength=680).pack(fill="x", padx=10, pady=5)
+            ctk.CTkLabel(row, text=f"  {text}", image=IconBank.get(svg_name, size=15, color=color), compound="left", font=("Segoe UI", 11), text_color=color, anchor="w", justify="left", wraplength=660).pack(fill="x", padx=10, pady=6)
 
     def _kill_thermal_culprit(self, pid, name):
         self.kill_process(pid, name)
         self.after(900, self.run_thermal_scan)
 
     # --------------------------------------------------------------------------
-    # ABA 2: CONTROLE DO DISPOSITIVO (PROCESSOS, SERVIÇOS, ENERGIA & ATALHOS)
+    # ABA 3: CONTROLE OPERACIONAL (ACTION DECK SVG + SERVIÇOS EM 2 COLUNAS)
     # --------------------------------------------------------------------------
     def build_device_control_tab(self):
         scroll = ctk.CTkScrollableFrame(self.tab_control, fg_color="transparent")
-        scroll.pack(fill="both", expand=True, padx=5, pady=5)
+        scroll.pack(fill="both", expand=True, padx=4, pady=4)
 
-        ctk.CTkLabel(
-            scroll,
-            text="CENTRAL DE CONTROLE OPERACIONAL DO DISPOSITIVO",
-            font=ctk.CTkFont(family="Segoe UI", size=20, weight="bold"),
-            text_color=CLR_ACCENT_BLUE
-        ).pack(anchor="w", pady=(0, 15))
-
-        # 1. Ações Rápidas de Energia e Sistema
-        action_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
-        action_card.pack(fill="x", pady=(0, 15))
-
-        ctk.CTkLabel(action_card, text="⚡ AÇÕES DE ENERGIA & RECUPERAÇÃO DO SISTEMA", font=("Segoe UI", 13, "bold"), text_color=CLR_ACCENT_BLUE).pack(anchor="w", padx=15, pady=(12, 8))
+        # 1. Ações Rápidas estilo Stream Deck (Ícones SVG coloridos)
+        action_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=12)
+        action_card.pack(fill="x", padx=5, pady=(2, 10))
+        section_title(action_card, "zap", "AÇÕES RÁPIDAS DO DISPOSITIVO", color=CLR_ACCENT_BLUE, font_size=12, pady=(10, 6))
 
         btn_grid = ctk.CTkFrame(action_card, fg_color="transparent")
-        btn_grid.pack(fill="x", padx=15, pady=(0, 15))
+        btn_grid.pack(fill="x", padx=12, pady=(0, 12))
         for col in range(5):
             btn_grid.grid_columnconfigure(col, weight=1)
 
-        self.create_action_btn(btn_grid, 0, 0, "🔒 Bloquear Tela", self.action_lock_workstation, "#1E2A40")
-        self.create_action_btn(btn_grid, 0, 1, "🔄 Reiniciar Explorer", self.action_restart_explorer, "#1E2A40")
-        self.create_action_btn(btn_grid, 0, 2, "🧹 Otimizar RAM", self.action_purge_ram, "#1E2A40")
-        self.create_action_btn(btn_grid, 0, 3, "🔁 Reiniciar Ativo", self.action_reboot_pc, "#3B2610")
-        self.create_action_btn(btn_grid, 0, 4, "🛑 Desligar Ativo", self.action_shutdown_pc, "#451A1A")
-        self.create_action_btn(btn_grid, 1, 0, "📋 Reboot Servidores", self.open_shutdown_calculator, "#1A2B44")
-        self.create_action_btn(btn_grid, 1, 1, "🖴 Analisador Disco", lambda: StorageManager(self), "#1A2B44")
-        self.create_action_btn(btn_grid, 1, 2, "🚀 Inicialização", lambda: StartupManagerWindow(self), "#1A2B44")
-        self.create_action_btn(btn_grid, 1, 3, "🌡️ Análise Térmica", self.open_thermal_analysis, "#2A1E38")
-        self.create_action_btn(btn_grid, 1, 4, "❌ Cancelar Agend.", self.cancel_scheduled_shutdown, "#402020")
+        self.create_action_btn(btn_grid, 0, 0, "Bloquear", self.action_lock_workstation, "#18243A", "lock", CLR_ACCENT_BLUE)
+        self.create_action_btn(btn_grid, 0, 1, "Explorer", self.action_restart_explorer, "#18243A", "refresh", CLR_ACCENT_BLUE)
+        self.create_action_btn(btn_grid, 0, 2, "Otimizar RAM", self.action_purge_ram, "#18243A", "sparkles", CLR_VIOLET)
+        self.create_action_btn(btn_grid, 0, 3, "Reiniciar", self.action_reboot_pc, "#332210", "refresh", CLR_WARNING)
+        self.create_action_btn(btn_grid, 0, 4, "Desligar", self.action_shutdown_pc, "#3B181C", "power", CLR_DANGER)
+        self.create_action_btn(btn_grid, 1, 0, "Servidores", self.open_shutdown_calculator, "#152338", "server", CLR_ACCENT_BLUE)
+        self.create_action_btn(btn_grid, 1, 1, "Discos", lambda: StorageManager(self), "#152338", "harddrive", CLR_SUCCESS)
+        self.create_action_btn(btn_grid, 1, 2, "Startup", lambda: StartupManagerWindow(self), "#152338", "rocket", CLR_WARNING)
+        self.create_action_btn(btn_grid, 1, 3, "Térmica", self.open_thermal_analysis, "#231A34", "thermometer", CLR_VIOLET)
+        self.create_action_btn(btn_grid, 1, 4, "Cancelar", self.cancel_scheduled_shutdown, "#351B1F", "x_circle", CLR_DANGER)
 
-        # 2. Gerenciador de Processos Ativos (Top Processos & Matar Processo)
-        proc_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
-        proc_card.pack(fill="x", pady=(0, 15))
+        # 2. Monitor de Processos
+        proc_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=12)
+        proc_card.pack(fill="x", padx=5, pady=(0, 10))
 
-        proc_header = ctk.CTkFrame(proc_card, fg_color="transparent")
-        proc_header.pack(fill="x", padx=15, pady=(12, 6))
-
-        ctk.CTkLabel(proc_header, text="📊 MONITOR DE PROCESSOS DO ATIVO", font=("Segoe UI", 13, "bold"), text_color=CLR_ACCENT_BLUE).pack(side="left")
-
-        self.proc_search = ctk.CTkEntry(proc_header, placeholder_text="Filtrar processo...", width=180, height=28)
-        self.proc_search.pack(side="right", padx=(10, 0))
+        proc_header = section_title(proc_card, "activity", "MONITOR DE PROCESSOS", color=CLR_ACCENT_BLUE, font_size=12, pady=(10, 6))
+        self.proc_search = ctk.CTkEntry(proc_header, placeholder_text="Filtrar nome ou PID...", width=180, height=28, corner_radius=7, fg_color=CLR_SURFACE, border_color=CLR_CARD_BORDER, border_width=1)
+        self.proc_search.pack(side="right", padx=(8, 0))
         self.proc_search.bind("<KeyRelease>", lambda e: self.filter_process_table())
 
-        btn_refresh_proc = ctk.CTkButton(proc_header, text="↻ Atualizar", width=80, height=28, command=self.refresh_process_table, fg_color="#1E2A40")
-        btn_refresh_proc.pack(side="right")
+        ctk.CTkButton(proc_header, text="", image=IconBank.get("refresh", size=14, color=CLR_TEXT_PRIMARY), width=32, height=28, corner_radius=7, command=self.refresh_process_table, fg_color="#1A2942", hover_color=CLR_ACCENT_HOVER).pack(side="right")
 
-        # Tabela de Processos
-        table_head = ctk.CTkFrame(proc_card, fg_color="#0F131D", height=28, corner_radius=4)
-        table_head.pack(fill="x", padx=15, pady=(6, 2))
-        ctk.CTkLabel(table_head, text="PID", font=("Consolas", 10, "bold"), width=70, anchor="w", text_color=CLR_TEXT_MUTED).pack(side="left", padx=5)
-        ctk.CTkLabel(table_head, text="Nome do Processo", font=("Segoe UI", 11, "bold"), anchor="w", text_color=CLR_TEXT_MUTED).pack(side="left", fill="x", expand=True)
-        ctk.CTkLabel(table_head, text="CPU %", font=("Consolas", 10, "bold"), width=70, anchor="e", text_color=CLR_TEXT_MUTED).pack(side="left", padx=5)
-        ctk.CTkLabel(table_head, text="Memória", font=("Consolas", 10, "bold"), width=90, anchor="e", text_color=CLR_TEXT_MUTED).pack(side="left", padx=5)
-        ctk.CTkLabel(table_head, text="Ação", font=("Segoe UI", 11, "bold"), width=90, anchor="center", text_color=CLR_TEXT_MUTED).pack(side="left", padx=5)
+        table_head = ctk.CTkFrame(proc_card, fg_color=CLR_SURFACE, height=26, corner_radius=6)
+        table_head.pack(fill="x", padx=14, pady=(2, 2))
+        ctk.CTkLabel(table_head, text="PID", font=("Consolas", 10, "bold"), width=65, anchor="w", text_color=CLR_TEXT_MUTED).pack(side="left", padx=8)
+        ctk.CTkLabel(table_head, text="Processo", font=("Segoe UI", 10, "bold"), anchor="w", text_color=CLR_TEXT_MUTED).pack(side="left", fill="x", expand=True)
+        ctk.CTkLabel(table_head, text="CPU", font=("Consolas", 10, "bold"), width=60, anchor="e", text_color=CLR_TEXT_MUTED).pack(side="left", padx=5)
+        ctk.CTkLabel(table_head, text="Memória", font=("Consolas", 10, "bold"), width=110, anchor="e", text_color=CLR_TEXT_MUTED).pack(side="left", padx=5)
+        ctk.CTkLabel(table_head, text="", width=42).pack(side="left", padx=5)
 
         self.proc_container = ctk.CTkFrame(proc_card, fg_color="transparent")
-        self.proc_container.pack(fill="x", padx=15, pady=(0, 12))
-        self.refresh_process_table()
+        self.proc_container.pack(fill="x", padx=14, pady=(0, 10))
+        self.cached_procs = []
+        ctk.CTkLabel(self.proc_container, text="Amostrando uso real de CPU dos processos...", font=("Segoe UI", 11), text_color=CLR_TEXT_MUTED).pack(pady=10)
 
-        # 3. Controle de Serviços Essenciais do Windows
-        svc_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
-        svc_card.pack(fill="x", pady=(0, 15))
+        # 3. Controle de 14 Serviços Essenciais (Grid Compacto em 2 Colunas)
+        svc_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=12)
+        svc_card.pack(fill="x", padx=5, pady=(0, 10))
 
-        svc_head = ctk.CTkFrame(svc_card, fg_color="transparent")
-        svc_head.pack(fill="x", padx=15, pady=(12, 6))
-        ctk.CTkLabel(svc_head, text="⚙️ SERVIÇOS ESSENCIAIS DO WINDOWS", font=("Segoe UI", 13, "bold"), text_color=CLR_ACCENT_BLUE).pack(side="left")
-
+        svc_head = section_title(svc_card, "sliders", "SERVIÇOS DO WINDOWS", color=CLR_ACCENT_BLUE, font_size=12, pady=(10, 6))
         self.lbl_svc_summary = ctk.CTkLabel(svc_head, text="", font=("Consolas", 10, "bold"), text_color=CLR_TEXT_MUTED)
         self.lbl_svc_summary.pack(side="left", padx=10)
 
-        self.svc_search = ctk.CTkEntry(svc_head, placeholder_text="🔍 Filtrar serviço...", width=170, height=28)
+        self.svc_search = ctk.CTkEntry(svc_head, placeholder_text="Filtrar serviço...", width=165, height=28, corner_radius=7, fg_color=CLR_SURFACE, border_color=CLR_CARD_BORDER, border_width=1)
         self.svc_search.pack(side="right", padx=(8, 0))
         self.svc_search.bind("<KeyRelease>", lambda e: self.render_services())
 
-        btn_refresh_svc = ctk.CTkButton(svc_head, text="↻ Atualizar", width=95, height=28, command=self.render_services, fg_color="#1E2A40")
-        btn_refresh_svc.pack(side="right")
+        ctk.CTkButton(svc_head, text="", image=IconBank.get("refresh", size=14, color=CLR_TEXT_PRIMARY), width=32, height=28, corner_radius=7, command=self.render_services, fg_color="#1A2942", hover_color=CLR_ACCENT_HOVER).pack(side="right")
 
         self.svc_container = ctk.CTkFrame(svc_card, fg_color="transparent")
-        self.svc_container.pack(fill="x", padx=15, pady=(0, 12))
+        self.svc_container.pack(fill="x", padx=12, pady=(0, 10))
+        self.svc_container.grid_columnconfigure(0, weight=1)
+        self.svc_container.grid_columnconfigure(1, weight=1)
         self.render_services()
 
-        # 4. Atalhos Rápidos para Consoles do Windows
-        tools_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
-        tools_card.pack(fill="x", pady=(0, 10))
-        ctk.CTkLabel(tools_card, text="🛠 CONSOLES DE GERENCIAMENTO NATIVOS DO WINDOWS", font=("Segoe UI", 13, "bold"), text_color=CLR_ACCENT_BLUE).pack(anchor="w", padx=15, pady=(12, 8))
+        # 4. Atalhos Nativos do Windows
+        tools_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=12)
+        tools_card.pack(fill="x", padx=5, pady=(0, 8))
+        section_title(tools_card, "brand_windows", "CONSOLES NATIVOS", color=CLR_BRAND_WIN, font_size=12, pady=(10, 6))
 
         tools_grid = ctk.CTkFrame(tools_card, fg_color="transparent")
-        tools_grid.pack(fill="x", padx=15, pady=(0, 15))
+        tools_grid.pack(fill="x", padx=12, pady=(0, 12))
         for col in range(4):
             tools_grid.grid_columnconfigure(col, weight=1)
 
-        self.create_shortcut_btn(tools_grid, 0, 0, "Gerenciador de Dispositivos", "devmgmt.msc")
-        self.create_shortcut_btn(tools_grid, 0, 1, "Gerenciador de Tarefas", "taskmgr")
-        self.create_shortcut_btn(tools_grid, 0, 2, "Conexões de Rede", "control ncpa.cpl")
-        self.create_shortcut_btn(tools_grid, 0, 3, "Gerenciamento de Disco", "diskmgmt.msc")
-        self.create_shortcut_btn(tools_grid, 1, 0, "Visualizador de Eventos", "eventvwr.msc")
-        self.create_shortcut_btn(tools_grid, 1, 1, "Serviços do Windows", "services.msc")
-        self.create_shortcut_btn(tools_grid, 1, 2, "Monitor de Recursos", "resmon")
-        self.create_shortcut_btn(tools_grid, 1, 3, "Painel de Controle", "control")
-        self.create_shortcut_btn(tools_grid, 2, 0, "Repositório Ninite (WPF)", self.launch_ninite_assistant)
-        self.create_shortcut_btn(tools_grid, 2, 1, "Editor do Registro", "regedit")
-        self.create_shortcut_btn(tools_grid, 2, 2, "Configuração do Sistema", "msconfig")
-        self.create_shortcut_btn(tools_grid, 2, 3, "Propriedades do Sistema", "sysdm.cpl")
+        self.create_shortcut_btn(tools_grid, 0, 0, "Dispositivos", "devmgmt.msc", "cpu")
+        self.create_shortcut_btn(tools_grid, 0, 1, "Tarefas", "taskmgr", "activity")
+        self.create_shortcut_btn(tools_grid, 0, 2, "Rede (NCPA)", "control ncpa.cpl", "ethernet")
+        self.create_shortcut_btn(tools_grid, 0, 3, "Discos", "diskmgmt.msc", "harddrive")
+        self.create_shortcut_btn(tools_grid, 1, 0, "Eventos", "eventvwr.msc", "alert_triangle")
+        self.create_shortcut_btn(tools_grid, 1, 1, "Serviços", "services.msc", "sliders")
+        self.create_shortcut_btn(tools_grid, 1, 2, "Recursos", "resmon", "gauge")
+        self.create_shortcut_btn(tools_grid, 1, 3, "Painel Controle", "control", "wrench")
+        self.create_shortcut_btn(tools_grid, 2, 0, "Ninite (WPF)", self.launch_ninite_assistant, "download")
+        self.create_shortcut_btn(tools_grid, 2, 1, "Regedit", "regedit", "terminal")
+        self.create_shortcut_btn(tools_grid, 2, 2, "Msconfig", "msconfig", "sliders")
+        self.create_shortcut_btn(tools_grid, 2, 3, "Sistema", "sysdm.cpl", "monitor")
 
     def launch_ninite_assistant(self):
         if not os.path.isfile(SHOREKEEPER_PS1):
@@ -3458,8 +3693,6 @@ class ShorekeeperApp(ctk.CTk):
 
         target_ps1 = SHOREKEEPER_PS1
         if getattr(sys, "frozen", False):
-            # Em modo executável único (--onefile), extrai para pasta estável para suportar UAC
-            # e continuar funcionando mesmo se a janela principal for fechada.
             try:
                 base_cache = os.path.join(
                     os.environ.get("LOCALAPPDATA", tempfile.gettempdir()),
@@ -3477,29 +3710,37 @@ class ShorekeeperApp(ctk.CTk):
         ps_exe = shutil.which("powershell.exe") or "powershell"
         subprocess.Popen([ps_exe, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", target_ps1])
 
-    def create_action_btn(self, parent, r, c, text, cmd, bg_color):
+    def create_action_btn(self, parent, r, c, text, cmd, bg_color, icon_name=None, icon_color=CLR_ACCENT_BLUE):
+        ico = IconBank.get(icon_name, size=17, color=icon_color) if icon_name else None
         btn = ctk.CTkButton(
             parent,
-            text=text,
+            text=f" {text}" if ico else text,
+            image=ico,
+            compound="left",
             command=cmd,
             fg_color=bg_color,
             hover_color=CLR_ACCENT_HOVER,
-            height=34,
+            height=38,
+            corner_radius=9,
             font=("Segoe UI", 11, "bold"),
-            border_color="#304060",
+            border_color="#263650",
             border_width=1
         )
         btn.grid(row=r, column=c, padx=4, pady=4, sticky="ew")
 
-    def create_shortcut_btn(self, parent, r, c, text, cmd):
+    def create_shortcut_btn(self, parent, r, c, text, cmd, icon_name="terminal"):
         handler = cmd if callable(cmd) else (lambda c_str=cmd: subprocess.Popen(c_str, shell=True))
         btn = ctk.CTkButton(
             parent,
-            text=text,
+            text=f" {text}",
+            image=IconBank.get(icon_name, size=14, color=CLR_ACCENT_BLUE),
+            compound="left",
+            anchor="w",
             command=handler,
-            fg_color="#121724",
-            hover_color="#1E2A40",
-            height=30,
+            fg_color=CLR_SURFACE,
+            hover_color="#1D2A42",
+            height=31,
+            corner_radius=8,
             font=("Segoe UI", 11),
             border_color=CLR_CARD_BORDER,
             border_width=1
@@ -3520,7 +3761,7 @@ class ShorekeeperApp(ctk.CTk):
                 subprocess.Popen(["explorer.exe"])
             except Exception:
                 silent_run("start explorer.exe")
-            self.after(1200, lambda: self.speak("Windows Explorer reiniciado com sucesso."))
+            self.safe_after(1200, lambda: self.speak("Windows Explorer reiniciado com sucesso."))
         threading.Thread(target=_task, daemon=True).start()
 
     def action_purge_ram(self):
@@ -3543,7 +3784,7 @@ class ShorekeeperApp(ctk.CTk):
                             ctypes.windll.kernel32.CloseHandle(handle)
                 except Exception:
                     pass
-            self.after(300, lambda: self.speak(f"Memória otimizada. Conjuntos de trabalho de {freed} processos foram liberados."))
+            self.safe_after(300, lambda: self.speak(f"Memória otimizada. Conjuntos de trabalho de {freed} processos foram liberados."))
         threading.Thread(target=_task, daemon=True).start()
 
     def action_reboot_pc(self):
@@ -3556,27 +3797,52 @@ class ShorekeeperApp(ctk.CTk):
             self.speak("Iniciando rotina de desligamento. Encerrando operações...")
             silent_run("shutdown /s /t 5 /c \"Desligando via Shorekeeper Assistant\"")
 
-    # Processos
+    # Processos (amostragem real assíncrona de CPU para nunca exibir 0.0% frio)
     def refresh_process_table(self):
-        self.cached_procs = []
-        cores = max(1, psutil.cpu_count(logical=True) or 1)
-        for p in psutil.process_iter(['pid', 'name', 'cpu_percent', 'memory_percent', 'memory_info']):
+        if getattr(self, "_proc_sampling", False):
+            return
+        self._proc_sampling = True
+
+        def _worker():
             try:
-                info = p.info
-                pid = info.get('pid')
-                if pid in (0, None):
-                    continue
-                info['cpu_norm'] = min(100.0, (info.get('cpu_percent') or 0.0) / cores)
-                mem_info = info.get('memory_info')
-                info['rss_bytes'] = mem_info.rss if mem_info else 0
-                self.cached_procs.append(info)
-            except Exception:
-                pass
-        self.cached_procs.sort(
-            key=lambda x: (x.get('cpu_norm') or 0.0, x.get('memory_percent') or 0.0),
-            reverse=True
-        )
-        self.filter_process_table()
+                cores = max(1, psutil.cpu_count(logical=True) or 1)
+                procs = []
+                for p in psutil.process_iter(['pid', 'name', 'memory_percent', 'memory_info']):
+                    try:
+                        if p.info.get('pid') in (0, None):
+                            continue
+                        p.cpu_percent(interval=None)
+                        procs.append(p)
+                    except Exception:
+                        pass
+                time.sleep(0.35)
+                rows = []
+                for p in procs:
+                    try:
+                        cpu_val = p.cpu_percent(interval=None) or 0.0
+                        mem_pct = p.memory_percent() or 0.0
+                        mem_info = p.memory_info()
+                        rows.append({
+                            'pid': p.pid,
+                            'name': p.name(),
+                            'cpu_norm': min(100.0, cpu_val / cores),
+                            'memory_percent': mem_pct,
+                            'rss_bytes': mem_info.rss if mem_info else 0,
+                        })
+                    except Exception:
+                        pass
+                rows.sort(
+                    key=lambda x: (round(x.get('cpu_norm') or 0.0, 1), x.get('memory_percent') or 0.0),
+                    reverse=True
+                )
+                def _apply(data=rows):
+                    self.cached_procs = data
+                    self.filter_process_table()
+                self.safe_after(0, _apply)
+            finally:
+                self._proc_sampling = False
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def filter_process_table(self):
         for w in self.proc_container.winfo_children():
@@ -3599,17 +3865,19 @@ class ShorekeeperApp(ctk.CTk):
 
             ctk.CTkLabel(row, text=str(pid), font=("Consolas", 10), width=70, anchor="w", text_color=CLR_TEXT_MUTED).pack(side="left", padx=5)
             ctk.CTkLabel(row, text=name, font=("Segoe UI", 11), anchor="w", text_color=CLR_TEXT_PRIMARY).pack(side="left", fill="x", expand=True)
-            ctk.CTkLabel(row, text=f"{cpu:.1f}%", font=("Consolas", 10), width=70, anchor="e", text_color=CLR_ACCENT_BLUE).pack(side="left", padx=5)
+            cpu_clr = CLR_DANGER if cpu >= 25.0 else (CLR_WARNING if cpu >= 8.0 else CLR_ACCENT_BLUE)
+            ctk.CTkLabel(row, text=f"{cpu:.1f}%", font=("Consolas", 10, "bold"), width=70, anchor="e", text_color=cpu_clr).pack(side="left", padx=5)
             ctk.CTkLabel(row, text=f"{mem_mb:.0f} MB ({mem_pct:.1f}%)", font=("Consolas", 10), width=110, anchor="e", text_color=CLR_TEXT_MUTED).pack(side="left", padx=5)
 
             btn_kill = ctk.CTkButton(
                 row,
-                text="Finalizar",
-                width=80,
-                height=22,
+                text="",
+                image=IconBank.get("x_circle", size=14, color="#FCA5A5"),
+                width=32,
+                height=24,
+                corner_radius=6,
                 fg_color="#3A1C1C",
                 hover_color=CLR_DANGER,
-                font=("Segoe UI", 10),
                 command=lambda p_id=pid, p_name=name: self.kill_process(p_id, p_name)
             )
             btn_kill.pack(side="left", padx=5)
@@ -3624,89 +3892,98 @@ class ShorekeeperApp(ctk.CTk):
             except Exception as e:
                 messagebox.showerror("Erro ao Finalizar", f"Falha ao encerrar processo:\n{e}", parent=self)
 
-    # Serviços Essenciais (14 serviços críticos de TI, rede, áudio, segurança e acesso remoto)
+    # Serviços Essenciais em grid compacto de 2 colunas com ícones SVG
     def render_services(self):
         for w in self.svc_container.winfo_children():
             w.destroy()
 
         essential_services = [
-            ("Spooler", "🖨️ Spooler de Impressão"),
-            ("wuauserv", "🔄 Windows Update"),
-            ("BITS", "📥 Transferência Inteligente (BITS)"),
-            ("AudioSrv", "🔊 Áudio do Windows"),
-            ("Dhcp", "🌐 Cliente DHCP (Rede)"),
-            ("Dnscache", "🔎 Cliente DNS"),
-            ("WlanSvc", "📶 Wi-Fi / WLAN AutoConfig"),
-            ("bthserv", "🔵 Suporte a Bluetooth"),
-            ("W32Time", "🕒 Horário do Windows (NTP)"),
-            ("WSearch", "📁 Windows Search"),
-            ("SysMain", "⚡ SysMain / Superfetch"),
-            ("TermService", "🖥️ Área de Trabalho Remota (RDP)"),
-            ("WinRM", "🛠️ Gerenciamento Remoto (WinRM)"),
-            ("mpssvc", "🛡️ Firewall do Windows Defender"),
+            ("Spooler", "Impressão", "file_pdf"),
+            ("wuauserv", "Windows Update", "refresh"),
+            ("BITS", "BITS Transfer", "download"),
+            ("AudioSrv", "Áudio", "activity"),
+            ("Dhcp", "Cliente DHCP", "ethernet"),
+            ("Dnscache", "Cliente DNS", "globe"),
+            ("WlanSvc", "Wi-Fi / WLAN", "wifi"),
+            ("bthserv", "Bluetooth", "plug"),
+            ("W32Time", "Horário NTP", "clock"),
+            ("WSearch", "Windows Search", "search"),
+            ("SysMain", "SysMain", "zap"),
+            ("TermService", "Acesso RDP", "monitor"),
+            ("WinRM", "WinRM Remoto", "server"),
+            ("mpssvc", "Firewall Defender", "shield_check"),
         ]
 
         query = self.svc_search.get().strip().lower() if hasattr(self, "svc_search") else ""
         running_count = 0
         stopped_count = 0
+        shown_idx = 0
 
-        for svc_name, display in essential_services:
+        for svc_name, display, ico_name in essential_services:
             if query and query not in svc_name.lower() and query not in display.lower():
                 continue
 
-            status_text = "Desconhecido"
             start_type = ""
             is_running = False
             try:
                 svc = psutil.win_service_get(svc_name)
                 st = svc.status()
                 is_running = (st == 'running')
-                status_text = "Ativo" if is_running else ("Parado" if st == 'stopped' else st)
                 try:
-                    st_map = {"automatic": "Auto", "manual": "Manual", "disabled": "Desativado"}
+                    st_map = {"automatic": "Auto", "manual": "Manual", "disabled": "Desat."}
                     start_type = st_map.get(svc.start_type(), svc.start_type())
                 except Exception:
                     pass
             except Exception:
-                status_text = "Indisponível"
+                pass
 
             if is_running:
                 running_count += 1
             else:
                 stopped_count += 1
 
-            row = ctk.CTkFrame(self.svc_container, fg_color="#0F131D", corner_radius=6, border_color="#1E2638", border_width=1)
-            row.pack(fill="x", pady=2)
-
-            col_info = ctk.CTkFrame(row, fg_color="transparent")
-            col_info.pack(side="left", padx=10, pady=6)
+            r_idx = shown_idx // 2
+            c_idx = shown_idx % 2
+            shown_idx += 1
 
             badge_color = CLR_SUCCESS if is_running else CLR_DANGER
-            ctk.CTkLabel(col_info, text="●", text_color=badge_color, font=("Segoe UI", 13)).pack(side="left", padx=(0, 6))
-            ctk.CTkLabel(col_info, text=f"{display}", font=("Segoe UI", 11, "bold"), text_color=CLR_TEXT_PRIMARY).pack(side="left")
-            meta_txt = f"({svc_name}) • {status_text}" + (f" • {start_type}" if start_type else "")
-            ctk.CTkLabel(col_info, text=meta_txt, font=("Consolas", 10), text_color=CLR_TEXT_MUTED).pack(side="left", padx=8)
+            row = ctk.CTkFrame(self.svc_container, fg_color=CLR_SURFACE, corner_radius=8, border_color="#1C263B", border_width=1)
+            row.grid(row=r_idx, column=c_idx, padx=3, pady=3, sticky="ew")
+
+            col_info = ctk.CTkFrame(row, fg_color="transparent")
+            col_info.pack(side="left", padx=8, pady=6, fill="x", expand=True)
+
+            ctk.CTkLabel(col_info, text="●", text_color=badge_color, font=("Segoe UI", 11)).pack(side="left", padx=(0, 5))
+            ico = IconBank.get(ico_name, size=14, color=(CLR_ACCENT_BLUE if is_running else CLR_TEXT_MUTED))
+            if ico:
+                ctk.CTkLabel(col_info, text="", image=ico).pack(side="left", padx=(0, 5))
+            ctk.CTkLabel(col_info, text=display, font=("Segoe UI", 11, "bold"), text_color=CLR_TEXT_PRIMARY).pack(side="left")
+            if start_type:
+                ctk.CTkLabel(col_info, text=f" {start_type}", font=("Consolas", 9), text_color=CLR_TEXT_MUTED).pack(side="left", padx=4)
 
             btns = ctk.CTkFrame(row, fg_color="transparent")
-            btns.pack(side="right", padx=10, pady=5)
+            btns.pack(side="right", padx=6, pady=5)
 
             if is_running:
                 ctk.CTkButton(
-                    btns, text="↻", width=32, height=24, fg_color="#1E2A40", hover_color=CLR_ACCENT_HOVER, font=("Segoe UI", 11, "bold"),
+                    btns, text="", image=IconBank.get("refresh", size=13, color=CLR_ACCENT_BLUE), width=28, height=24, corner_radius=6,
+                    fg_color="#1A2942", hover_color=CLR_ACCENT_HOVER,
                     command=lambda s=svc_name: self.control_service("restart", s)
                 ).pack(side="left", padx=2)
                 ctk.CTkButton(
-                    btns, text="⏹", width=32, height=24, fg_color="#3A1C1C", hover_color=CLR_DANGER, font=("Segoe UI", 11),
+                    btns, text="", image=IconBank.get("stop", size=12, color="#FCA5A5"), width=28, height=24, corner_radius=6,
+                    fg_color="#3A1C1C", hover_color=CLR_DANGER,
                     command=lambda s=svc_name: self.control_service("stop", s)
                 ).pack(side="left", padx=2)
             else:
                 ctk.CTkButton(
-                    btns, text="▶ Iniciar", width=68, height=24, fg_color="#1C3A24", hover_color=CLR_SUCCESS, font=("Segoe UI", 10, "bold"),
+                    btns, text="", image=IconBank.get("play", size=12, color=CLR_SUCCESS), width=32, height=24, corner_radius=6,
+                    fg_color="#163026", hover_color="#059669",
                     command=lambda s=svc_name: self.control_service("start", s)
                 ).pack(side="left", padx=2)
 
         if hasattr(self, "lbl_svc_summary"):
-            self.lbl_svc_summary.configure(text=f"🟢 {running_count} ativos  •  🔴 {stopped_count} parados")
+            self.lbl_svc_summary.configure(text=f"● {running_count} ativos  •  {stopped_count} parados")
 
     def control_service(self, action, svc_name):
         self.speak(f"Executando '{action}' no serviço {svc_name}...")
@@ -3721,86 +3998,75 @@ class ShorekeeperApp(ctk.CTk):
         run_cmd_async(cmd, as_admin=True, on_done=lambda code: self.after(1500, self.render_services))
 
     # --------------------------------------------------------------------------
-    # ABA 3: MANUTENÇÃO & REPARO DO SISTEMA (COM TERMINAL EMBUTIDO)
+    # ABA 4: MANUTENÇÃO & REPARO (CARDS COM BADGE SVG + CONSOLE AO VIVO)
     # --------------------------------------------------------------------------
     def build_maintenance_tab(self):
         scroll = ctk.CTkScrollableFrame(self.tab_maint, fg_color="transparent")
-        scroll.pack(fill="both", expand=True, padx=5, pady=5)
+        scroll.pack(fill="both", expand=True, padx=4, pady=4)
 
-        ctk.CTkLabel(
-            scroll,
-            text="PROTOCOLOS DE MANUTENÇÃO, INTEGRIDADE E REPARO",
-            font=ctk.CTkFont(family="Segoe UI", size=20, weight="bold"),
-            text_color=CLR_ACCENT_BLUE
-        ).pack(anchor="w", pady=(0, 15))
-
-        # Grid de Ferramentas de Manutenção
+        # Grid de Ferramentas de Manutenção (2x4 com ícones SVG)
         grid_maint = ctk.CTkFrame(scroll, fg_color="transparent")
-        grid_maint.pack(fill="x", pady=(0, 15))
+        grid_maint.pack(fill="x", pady=(2, 10))
         grid_maint.grid_columnconfigure(0, weight=1)
         grid_maint.grid_columnconfigure(1, weight=1)
 
-        self.create_maintenance_card(grid_maint, 0, 0, "Reparação de Imagem (DISM)", "Restaura arquivos corrompidos da imagem do Windows.", "Executar DISM", self.run_dism_tool)
-        self.create_maintenance_card(grid_maint, 0, 1, "Verificador de Arquivos (SFC)", "Varre e recupera a integridade de arquivos protegidos.", "Iniciar SFC", self.run_sfc_tool)
-        self.create_maintenance_card(grid_maint, 1, 0, "Limpeza Profunda do Sistema", "Remove cache de atualizações, relatórios e arquivos temporários.", "Limpar Disco", self.run_deep_cleanup)
-        self.create_maintenance_card(grid_maint, 1, 1, "Atualizar Programas (Winget)", "Verifica e atualiza todos os aplicativos instalados no ativo.", "Winget Upgrade", self.run_winget_upgrade)
-        self.create_maintenance_card(grid_maint, 2, 0, "Agendar Verificação de Disco", f"Agenda verificação offline de {SYSTEM_DRIVE} no próximo boot.", "Agendar Chkdsk", self.run_chkdsk_tool)
-        self.create_maintenance_card(grid_maint, 2, 1, "Pontos de Restauração", "Cria checkpoint de restauração para reversão segura.", "Criar Ponto", self.create_system_restore_point)
-        self.create_maintenance_card(grid_maint, 3, 0, "🛡️ Varredura Rápida Defender", "Executa análise rápida de malware do Windows Defender.", "Escanear PC", self.run_defender_quick_scan)
-        self.create_maintenance_card(grid_maint, 3, 1, "🌐 Reparo Completo de Rede", "Limpa DNS, tabela ARP e reinicia pilha TCP/IP.", "Reparar Rede", self.run_full_network_reset)
+        self.create_maintenance_card(grid_maint, 0, 0, "DISM RestoreHealth", "Repara imagem do Windows", "Executar", self.run_dism_tool, "wrench", CLR_ACCENT_BLUE)
+        self.create_maintenance_card(grid_maint, 0, 1, "SFC Scannow", "Integridade de arquivos", "Iniciar", self.run_sfc_tool, "shield_check", CLR_SUCCESS)
+        self.create_maintenance_card(grid_maint, 1, 0, "Limpeza Profunda", "Caches e temporários", "Limpar", self.run_deep_cleanup, "trash", CLR_WARNING)
+        self.create_maintenance_card(grid_maint, 1, 1, "Winget Upgrade", "Atualiza todos os apps", "Atualizar", self.run_winget_upgrade, "download", CLR_VIOLET)
+        self.create_maintenance_card(grid_maint, 2, 0, f"Chkdsk ({SYSTEM_DRIVE})", "Verificação no próximo boot", "Agendar", self.run_chkdsk_tool, "harddrive", CLR_ACCENT_BLUE)
+        self.create_maintenance_card(grid_maint, 2, 1, "Ponto de Restauração", "Checkpoint de segurança", "Criar", self.create_system_restore_point, "clock", CLR_SUCCESS)
+        self.create_maintenance_card(grid_maint, 3, 0, "Defender Quick Scan", "Análise rápida de malware", "Escanear", self.run_defender_quick_scan, "shield_alert", CLR_DANGER)
+        self.create_maintenance_card(grid_maint, 3, 1, "Reparo de Rede", "DNS + ARP + Reset TCP/IP", "Reparar", self.run_full_network_reset, "globe", CLR_ACCENT_BLUE)
 
         # Terminal Integrado de Execução ao Vivo
-        term_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
-        term_card.pack(fill="both", expand=True, pady=(0, 10))
+        term_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=12)
+        term_card.pack(fill="both", expand=True, padx=5, pady=(0, 8))
 
-        head_term = ctk.CTkFrame(term_card, fg_color="transparent")
-        head_term.pack(fill="x", padx=15, pady=(10, 6))
-        ctk.CTkLabel(head_term, text="📟 CONSOLE DE OPERAÇÕES EM TEMPO REAL", font=("Segoe UI", 12, "bold"), text_color=CLR_ACCENT_BLUE).pack(side="left")
+        head_term = section_title(term_card, "terminal", "CONSOLE AO VIVO", color=CLR_ACCENT_BLUE, font_size=12, pady=(10, 6))
+        ctk.CTkButton(head_term, text="", image=IconBank.get("trash", size=14, color="#FCA5A5"), width=32, height=26, corner_radius=6, command=self.clear_console, fg_color="#2D1B20", hover_color=CLR_DANGER).pack(side="right", padx=(5, 0))
+        ctk.CTkButton(head_term, text=" Copiar", image=IconBank.get("copy", size=13, color=CLR_TEXT_PRIMARY), compound="left", width=80, height=26, corner_radius=6, command=self.copy_console, fg_color="#1A2942", hover_color=CLR_ACCENT_HOVER, font=("Segoe UI", 10, "bold")).pack(side="right")
 
-        btn_clear_log = ctk.CTkButton(head_term, text="Limpar Console", width=100, height=24, command=self.clear_console, fg_color="#1E2A40")
-        btn_clear_log.pack(side="right", padx=5)
+        self.console_box = ctk.CTkTextbox(term_card, font=("Consolas", 11), height=200, fg_color="#080B12", text_color="#A5F3FC", corner_radius=8)
+        self.console_box.pack(fill="both", expand=True, padx=14, pady=(0, 12))
+        self.console_box.insert("end", "[Shorekeeper] Console inicializado. Pronto para operações.\n")
 
-        btn_copy_log = ctk.CTkButton(head_term, text="Copiar Log", width=90, height=24, command=self.copy_console, fg_color="#162030")
-        btn_copy_log.pack(side="right")
+    def create_maintenance_card(self, parent, r, c, title, desc, btn_text, cmd, icon_name="wrench", icon_color=CLR_ACCENT_BLUE):
+        card = ctk.CTkFrame(parent, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=12)
+        card.grid(row=r, column=c, padx=5, pady=4, sticky="nsew")
 
-        self.console_box = ctk.CTkTextbox(term_card, font=("Consolas", 12), height=220, fg_color="#090B10", text_color="#A5F3FC")
-        self.console_box.pack(fill="both", expand=True, padx=15, pady=(0, 12))
-        self.console_box.insert("end", "[Shorekeeper] Console de operações inicializado. Aguardando diretivas.\n")
-
-    def create_maintenance_card(self, parent, r, c, title, desc, btn_text, cmd):
-        card = ctk.CTkFrame(parent, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
-        card.grid(row=r, column=c, padx=6, pady=6, sticky="nsew")
+        ico_box = ctk.CTkFrame(card, width=38, height=38, corner_radius=10, fg_color=CLR_SURFACE, border_color="#1F2C45", border_width=1)
+        ico_box.pack(side="left", padx=(12, 0), pady=12)
+        ico_box.pack_propagate(False)
+        ico = IconBank.get(icon_name, size=19, color=icon_color)
+        if ico:
+            ctk.CTkLabel(ico_box, text="", image=ico).place(relx=0.5, rely=0.5, anchor="center")
 
         info = ctk.CTkFrame(card, fg_color="transparent")
-        info.pack(side="left", padx=15, pady=12, fill="x", expand=True)
+        info.pack(side="left", padx=10, pady=10, fill="x", expand=True)
+        ctk.CTkLabel(info, text=title, font=("Segoe UI", 12, "bold"), text_color=CLR_TEXT_PRIMARY).pack(anchor="w")
+        ctk.CTkLabel(info, text=desc, font=("Segoe UI", 10), text_color=CLR_TEXT_MUTED).pack(anchor="w")
 
-        ctk.CTkLabel(info, text=title, font=("Segoe UI", 13, "bold"), text_color=CLR_TEXT_PRIMARY).pack(anchor="w")
-        ctk.CTkLabel(info, text=desc, font=("Segoe UI", 11), text_color=CLR_TEXT_MUTED, wraplength=250, justify="left").pack(anchor="w", pady=(2, 0))
-
-        btn = ctk.CTkButton(
+        ctk.CTkButton(
             card,
             text=btn_text,
             command=cmd,
-            fg_color="#1E2A40",
+            fg_color="#1A2942",
             hover_color=CLR_ACCENT_HOVER,
-            border_color="#304060",
+            border_color="#2A3E60",
             border_width=1,
-            width=120,
-            height=32,
+            width=86,
+            height=30,
+            corner_radius=8,
             font=("Segoe UI", 11, "bold")
-        )
-        btn.pack(side="right", padx=15)
+        ).pack(side="right", padx=12)
 
     def log_to_console(self, text):
         def _write():
-            if not self._closing and hasattr(self, "console_box") and self.console_box.winfo_exists():
+            if hasattr(self, "console_box") and self.console_box.winfo_exists():
                 self.console_box.insert("end", text + "\n")
                 self.console_box.see("end")
-        try:
-            if not self._closing and self.winfo_exists():
-                self.after(0, _write)
-        except Exception:
-            pass
+        self.safe_after(0, _write)
 
     def clear_console(self):
         self.console_box.delete("1.0", "end")
@@ -3908,198 +4174,170 @@ class ShorekeeperApp(ctk.CTk):
         run_cmd_async("ipconfig /flushdns & arp -d * & netsh int ip reset", on_line=self.log_to_console, on_done=lambda c: self.speak("Reparo de rede finalizado."), as_admin=True)
 
     # --------------------------------------------------------------------------
-    # ABA 4: REDE & CONECTIVIDADE DO ATIVO
+    # ABA 5: REDE & CONECTIVIDADE (SPARKLINES AO VIVO + ÍCONES SVG)
     # --------------------------------------------------------------------------
     def build_network_tab(self):
         scroll = ctk.CTkScrollableFrame(self.tab_net, fg_color="transparent")
-        scroll.pack(fill="both", expand=True, padx=5, pady=5)
+        scroll.pack(fill="both", expand=True, padx=4, pady=4)
 
-        ctk.CTkLabel(
-            scroll,
-            text="DIAGNÓSTICO E CONECTIVIDADE DE REDE DO ATIVO",
-            font=ctk.CTkFont(family="Segoe UI", size=20, weight="bold"),
-            text_color=CLR_ACCENT_BLUE
-        ).pack(anchor="w", pady=(0, 15))
+        # 1. Sparklines ao vivo Download / Upload
+        sp_net = ctk.CTkFrame(scroll, fg_color="transparent")
+        sp_net.pack(fill="x", pady=(2, 8))
+        sp_net.grid_columnconfigure(0, weight=1)
+        sp_net.grid_columnconfigure(1, weight=1)
 
-        # Card de Tráfego em Tempo Real + Gateway / DNS / IP Público
-        traffic_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
-        traffic_card.pack(fill="x", pady=(0, 12))
+        self.spark_dl = LiveSparkline(sp_net, "DOWNLOAD AO VIVO", icon_name="download", color=CLR_SUCCESS, height=58, auto_scale=True)
+        self.spark_dl.grid(row=0, column=0, padx=5, sticky="nsew")
 
-        tr_grid = ctk.CTkFrame(traffic_card, fg_color="transparent")
-        tr_grid.pack(fill="x", padx=15, pady=10)
-        for col in range(4):
-            tr_grid.grid_columnconfigure(col, weight=1)
+        self.spark_ul = LiveSparkline(sp_net, "UPLOAD AO VIVO", icon_name="upload", color=CLR_ACCENT_BLUE, height=58, auto_scale=True)
+        self.spark_ul.grid(row=0, column=1, padx=5, sticky="nsew")
+
+        # Barra compacta de Gateway / DNS / IP Público
+        meta_bar = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=10)
+        meta_bar.pack(fill="x", padx=5, pady=(0, 10))
+        mb_in = ctk.CTkFrame(meta_bar, fg_color="transparent")
+        mb_in.pack(fill="x", padx=12, pady=8)
 
         self.net_dl_var = tk.StringVar(value="0 KB/s")
         self.net_ul_var = tk.StringVar(value="0 KB/s")
-        self.net_gw_var = tk.StringVar(value="Gateway: --")
-        self.net_pub_var = tk.StringVar(value="Clique p/ consultar")
+        self.net_gw_var = tk.StringVar(value=" GW: -- | DNS: --")
+        self.net_pub_var = tk.StringVar(value="IP Público: --")
 
-        for col, (lbl, var, clr) in enumerate([
-            ("⬇ DOWNLOAD", self.net_dl_var, CLR_SUCCESS),
-            ("⬆ UPLOAD", self.net_ul_var, CLR_ACCENT_BLUE),
-            ("🧭 GATEWAY / DNS", self.net_gw_var, CLR_TEXT_PRIMARY),
-            ("🌍 IP PÚBLICO", self.net_pub_var, CLR_WARNING),
-        ]):
-            box = ctk.CTkFrame(tr_grid, fg_color="#0F131D", corner_radius=6, border_color="#1E2638", border_width=1)
-            box.grid(row=0, column=col, padx=4, sticky="nsew")
-            ctk.CTkLabel(box, text=lbl, font=("Segoe UI", 10, "bold"), text_color=CLR_TEXT_MUTED).pack(anchor="w", padx=10, pady=(6, 0))
-            ctk.CTkLabel(box, textvariable=var, font=("Consolas", 12, "bold"), text_color=clr).pack(anchor="w", padx=10, pady=(2, 6))
+        ctk.CTkLabel(mb_in, textvariable=self.net_gw_var, image=IconBank.get("globe", size=14, color=CLR_ACCENT_BLUE), compound="left", font=("Consolas", 11, "bold"), text_color=CLR_TEXT_PRIMARY).pack(side="left", padx=(0, 14))
+        ctk.CTkLabel(mb_in, textvariable=self.net_pub_var, font=("Consolas", 11, "bold"), text_color=CLR_WARNING).pack(side="left")
 
-        pub_bar = ctk.CTkFrame(traffic_card, fg_color="transparent")
-        pub_bar.pack(fill="x", padx=15, pady=(0, 10))
-        ctk.CTkButton(pub_bar, text="🌍 Consultar IP Público", width=155, height=26, fg_color="#1E2A40", hover_color=CLR_ACCENT_HOVER, font=("Segoe UI", 11, "bold"), command=self.lookup_public_ip).pack(side="right")
-        ctk.CTkButton(pub_bar, text="↻ Gateway/DNS", width=115, height=26, fg_color="#162030", hover_color=CLR_ACCENT_HOVER, font=("Segoe UI", 11), command=self.refresh_network_meta).pack(side="right", padx=6)
+        ctk.CTkButton(mb_in, text=" IP Público", image=IconBank.get("globe", size=13, color=CLR_WARNING), compound="left", width=110, height=26, corner_radius=7, fg_color="#1A2942", hover_color=CLR_ACCENT_HOVER, font=("Segoe UI", 10, "bold"), command=self.lookup_public_ip).pack(side="right")
+        ctk.CTkButton(mb_in, text="", image=IconBank.get("refresh", size=13, color=CLR_TEXT_PRIMARY), width=30, height=26, corner_radius=7, fg_color="#152033", hover_color=CLR_ACCENT_HOVER, command=self.refresh_network_meta).pack(side="right", padx=5)
 
-        # Adaptadores de Rede Físicos e Lógicos
-        net_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
-        net_card.pack(fill="x", pady=(0, 15))
-
-        net_head = ctk.CTkFrame(net_card, fg_color="transparent")
-        net_head.pack(fill="x", padx=15, pady=(12, 6))
-        ctk.CTkLabel(net_head, text="🌐 ADAPTADORES DE REDE DO DISPOSITIVO (ETHERNET & WI-FI)", font=("Segoe UI", 13, "bold"), text_color=CLR_ACCENT_BLUE).pack(side="left")
-
-        btn_refresh_net = ctk.CTkButton(
-            net_head,
-            text="↻ Atualizar",
-            width=95,
-            height=26,
-            command=self.refresh_network_interfaces,
-            fg_color="#1E2A40",
-            hover_color=CLR_ACCENT_HOVER,
-            font=("Segoe UI", 11)
-        )
-        btn_refresh_net.pack(side="right")
+        # 2. Adaptadores Físicos (Ethernet & Wi-Fi)
+        net_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=12)
+        net_card.pack(fill="x", padx=5, pady=(0, 10))
+        net_head = section_title(net_card, "ethernet", "ADAPTADORES FÍSICOS (ETHERNET & WI-FI)", color=CLR_ACCENT_BLUE, font_size=12, pady=(10, 4))
+        ctk.CTkButton(net_head, text="", image=IconBank.get("refresh", size=14, color=CLR_TEXT_PRIMARY), width=32, height=26, corner_radius=7, command=self.refresh_network_interfaces, fg_color="#1A2942", hover_color=CLR_ACCENT_HOVER).pack(side="right")
 
         self.net_ifaces_container = ctk.CTkFrame(net_card, fg_color="transparent")
-        self.net_ifaces_container.pack(fill="x", padx=15, pady=(0, 10))
+        self.net_ifaces_container.pack(fill="x", padx=14, pady=(0, 10))
         self.render_network_interfaces()
 
-        # Ferramenta de Teste de Ping Interativa
-        ping_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
-        ping_card.pack(fill="x", pady=(0, 15))
-
-        ctk.CTkLabel(ping_card, text="📡 TESTE DE LATÊNCIA (PING)", font=("Segoe UI", 13, "bold"), text_color=CLR_ACCENT_BLUE).pack(anchor="w", padx=15, pady=(12, 6))
+        # 3. Ping + Teste de Porta TCP
+        ping_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=12)
+        ping_card.pack(fill="x", padx=5, pady=(0, 10))
+        section_title(ping_card, "activity", "PING & LATÊNCIA", color=CLR_ACCENT_BLUE, font_size=12, pady=(10, 4))
 
         in_frame = ctk.CTkFrame(ping_card, fg_color="transparent")
-        in_frame.pack(fill="x", padx=15, pady=(0, 8))
-
-        self.ping_entry = ctk.CTkEntry(in_frame, placeholder_text="Destino (ex: 8.8.8.8, 1.1.1.1 ou google.com)", height=34)
-        self.ping_entry.pack(side="left", fill="x", expand=True, padx=(0, 10))
+        in_frame.pack(fill="x", padx=14, pady=(0, 8))
+        self.ping_entry = ctk.CTkEntry(in_frame, placeholder_text="8.8.8.8, 1.1.1.1 ou domínio", height=32, corner_radius=7, fg_color=CLR_SURFACE, border_color=CLR_CARD_BORDER, border_width=1)
+        self.ping_entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
         self.ping_entry.insert(0, "8.8.8.8")
+        ctk.CTkButton(in_frame, text=" Ping", image=IconBank.get("play", size=13, color="#FFFFFF"), compound="left", width=96, height=32, corner_radius=7, command=self.start_ping_test, fg_color=CLR_ACCENT_HOVER, hover_color=CLR_ACCENT_BLUE, font=("Segoe UI", 11, "bold")).pack(side="right")
 
-        btn_ping = ctk.CTkButton(in_frame, text="Disparar Ping", width=120, height=34, command=self.start_ping_test, fg_color=CLR_ACCENT_BLUE, hover_color=CLR_ACCENT_HOVER)
-        btn_ping.pack(side="right")
+        self.ping_output = ctk.CTkTextbox(ping_card, height=115, font=("Consolas", 11), fg_color="#080B12", text_color="#A5F3FC", corner_radius=8)
+        self.ping_output.pack(fill="x", padx=14, pady=(0, 10))
+        self.ping_output.insert("end", "Pronto para teste ICMP.\n")
 
-        self.ping_output = ctk.CTkTextbox(ping_card, height=130, font=("Consolas", 11), fg_color="#090B10", text_color="#A5F3FC")
-        self.ping_output.pack(fill="x", padx=15, pady=(0, 12))
-        self.ping_output.insert("end", "Pronto para teste de conexão.\n")
-
-        # Teste Rápido de Porta TCP (Servidores / RDP / HTTP / SSH)
-        tcp_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
-        tcp_card.pack(fill="x", pady=(0, 12))
-        ctk.CTkLabel(tcp_card, text="🔍 TESTE DE PORTA TCP (SERVIDORES & SERVIÇOS)", font=("Segoe UI", 12, "bold"), text_color=CLR_ACCENT_BLUE).pack(anchor="w", padx=15, pady=(10, 6))
+        # Teste Rápido de Porta TCP
+        tcp_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=12)
+        tcp_card.pack(fill="x", padx=5, pady=(0, 10))
+        section_title(tcp_card, "plug", "TESTE DE PORTA TCP", color=CLR_VIOLET, font_size=12, pady=(10, 4))
         tcp_row = ctk.CTkFrame(tcp_card, fg_color="transparent")
-        tcp_row.pack(fill="x", padx=15, pady=(0, 10))
+        tcp_row.pack(fill="x", padx=14, pady=(0, 10))
 
-        self.tcp_host_entry = ctk.CTkEntry(tcp_row, placeholder_text="Host ou IP (ex: 192.168.0.1 ou google.com)", height=32)
+        self.tcp_host_entry = ctk.CTkEntry(tcp_row, placeholder_text="Host ou IP", height=32, corner_radius=7, fg_color=CLR_SURFACE, border_color=CLR_CARD_BORDER, border_width=1)
         self.tcp_host_entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
         self.tcp_host_entry.insert(0, "google.com")
 
-        self.tcp_port_entry = ctk.CTkEntry(tcp_row, placeholder_text="Porta", width=80, height=32, font=("Consolas", 12))
+        self.tcp_port_entry = ctk.CTkEntry(tcp_row, placeholder_text="Porta", width=76, height=32, corner_radius=7, font=("Consolas", 12), fg_color=CLR_SURFACE, border_color=CLR_CARD_BORDER, border_width=1)
         self.tcp_port_entry.pack(side="left", padx=(0, 8))
         self.tcp_port_entry.insert(0, "443")
 
-        ctk.CTkButton(tcp_row, text="⚡ Testar Porta", width=120, height=32, fg_color=CLR_ACCENT_BLUE, hover_color=CLR_ACCENT_HOVER, font=("Segoe UI", 11, "bold"), command=self.run_tcp_port_test).pack(side="left", padx=(0, 10))
+        ctk.CTkButton(tcp_row, text=" Testar", image=IconBank.get("zap", size=13, color="#FFFFFF"), compound="left", width=98, height=32, corner_radius=7, fg_color="#4C1D95", hover_color="#6D28D9", font=("Segoe UI", 11, "bold"), command=self.run_tcp_port_test).pack(side="left", padx=(0, 10))
         self.lbl_tcp_result = ctk.CTkLabel(tcp_row, text="Pronto", font=("Consolas", 11, "bold"), text_color=CLR_TEXT_MUTED)
         self.lbl_tcp_result.pack(side="right")
 
-        # Ações Rápidas de Rede
-        tools_net = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
-        tools_net.pack(fill="x", pady=(0, 10))
-
-        ctk.CTkLabel(tools_net, text="🔧 AÇÕES E REPAROS DE REDE", font=("Segoe UI", 13, "bold"), text_color=CLR_ACCENT_BLUE).pack(anchor="w", padx=15, pady=(12, 8))
+        # 4. Reparos Rápidos de Rede
+        tools_net = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=12)
+        tools_net.pack(fill="x", padx=5, pady=(0, 8))
+        section_title(tools_net, "wrench", "REPAROS RÁPIDOS", color=CLR_ACCENT_BLUE, font_size=12, pady=(10, 4))
 
         net_actions = ctk.CTkFrame(tools_net, fg_color="transparent")
-        net_actions.pack(fill="x", padx=15, pady=(0, 15))
+        net_actions.pack(fill="x", padx=12, pady=(0, 12))
         for col in range(4):
             net_actions.grid_columnconfigure(col, weight=1)
 
-        self.create_action_btn(net_actions, 0, 0, "Flush DNS", lambda: run_cmd_async("ipconfig /flushdns", on_line=self.log_to_console, as_admin=True), "#1E2A40")
-        self.create_action_btn(net_actions, 0, 1, "Renovar IP", lambda: run_cmd_async("ipconfig /release & ipconfig /renew", on_line=self.log_to_console, as_admin=True), "#1E2A40")
-        self.create_action_btn(net_actions, 0, 2, "Reset Winsock", lambda: run_cmd_async("netsh winsock reset", on_line=self.log_to_console, as_admin=True), "#1E2A40")
-        self.create_action_btn(net_actions, 0, 3, "Conexões (NCPA)", lambda: subprocess.Popen("control ncpa.cpl", shell=True), "#1E2A40")
+        self.create_action_btn(net_actions, 0, 0, "Flush DNS", lambda: run_cmd_async("ipconfig /flushdns", on_line=self.log_to_console, as_admin=True), "#18243A", "refresh", CLR_ACCENT_BLUE)
+        self.create_action_btn(net_actions, 0, 1, "Renovar IP", lambda: run_cmd_async("ipconfig /release & ipconfig /renew", on_line=self.log_to_console, as_admin=True), "#18243A", "globe", CLR_SUCCESS)
+        self.create_action_btn(net_actions, 0, 2, "Reset Winsock", lambda: run_cmd_async("netsh winsock reset", on_line=self.log_to_console, as_admin=True), "#18243A", "wrench", CLR_WARNING)
+        self.create_action_btn(net_actions, 0, 3, "Conexões", lambda: subprocess.Popen("control ncpa.cpl", shell=True), "#18243A", "ethernet", CLR_ACCENT_BLUE)
 
     def render_network_interfaces(self):
         for w in self.net_ifaces_container.winfo_children():
             w.destroy()
 
         if not self.asset_data['net_interfaces']:
-            ctk.CTkLabel(self.net_ifaces_container, text="Nenhum adaptador de rede essencial detectado.", font=("Segoe UI", 11), text_color=CLR_TEXT_MUTED).pack(anchor="w", padx=5, pady=10)
+            ctk.CTkLabel(self.net_ifaces_container, text="Nenhum adaptador físico detectado.", font=("Segoe UI", 11), text_color=CLR_TEXT_MUTED).pack(anchor="w", padx=5, pady=10)
             return
 
         for iface in self.asset_data['net_interfaces']:
-            row = ctk.CTkFrame(self.net_ifaces_container, fg_color="#0F131D", corner_radius=6, border_color="#1E2638", border_width=1)
+            is_up = iface['is_up']
+            is_wifi = iface.get('type') == 'Wi-Fi'
+            accent = CLR_SUCCESS if is_up else CLR_TEXT_MUTED
+            row = ctk.CTkFrame(self.net_ifaces_container, fg_color=CLR_SURFACE, corner_radius=8, border_color="#1C263B", border_width=1)
             row.pack(fill="x", pady=4)
 
-            top = ctk.CTkFrame(row, fg_color="transparent")
-            top.pack(fill="x", padx=10, pady=(6, 2))
+            ico_box = ctk.CTkFrame(row, width=38, height=38, corner_radius=10, fg_color="#131B2E", border_color="#22304C", border_width=1)
+            ico_box.pack(side="left", padx=(10, 0), pady=8)
+            ico_box.pack_propagate(False)
+            ico = IconBank.get("wifi" if is_wifi else "ethernet", size=20, color=accent)
+            if ico:
+                ctk.CTkLabel(ico_box, text="", image=ico).place(relx=0.5, rely=0.5, anchor="center")
 
-            status_icon = "🟢" if iface['is_up'] else "⚪"
+            body = ctk.CTkFrame(row, fg_color="transparent")
+            body.pack(side="left", fill="x", expand=True, padx=10, pady=6)
+
+            top = ctk.CTkFrame(body, fg_color="transparent")
+            top.pack(fill="x")
             category_title = iface.get('category', iface['name'])
-            ctk.CTkLabel(top, text=f"{status_icon} {category_title} — {iface['name']}", font=("Segoe UI", 12, "bold"), text_color=CLR_TEXT_PRIMARY).pack(side="left")
-            conn_status = "Conectado" if iface['is_up'] else "Desconectado"
-            ctk.CTkLabel(top, text=f"Velocidade: {iface['speed']} • {conn_status}", font=("Consolas", 10), text_color=CLR_TEXT_MUTED).pack(side="right")
+            ctk.CTkLabel(top, text=f"{category_title} — {iface['name']}", font=("Segoe UI", 12, "bold"), text_color=CLR_TEXT_PRIMARY).pack(side="left")
+            pill_txt = f" {'CONECTADO' if is_up else 'OFFLINE'} • {iface['speed']} "
+            ctk.CTkLabel(top, text=pill_txt, font=("Consolas", 9, "bold"), text_color=accent, fg_color=("#122B23" if is_up else "#1C2230"), corner_radius=5).pack(side="right")
 
-            sub = ctk.CTkFrame(row, fg_color="transparent")
-            sub.pack(fill="x", padx=10, pady=(0, 6))
+            sub = ctk.CTkFrame(body, fg_color="transparent")
+            sub.pack(fill="x", pady=(2, 0))
             ctk.CTkLabel(sub, text=f"IPv4: {iface['ipv4']}", font=("Consolas", 11, "bold"), text_color=CLR_ACCENT_BLUE).pack(side="left")
-            ctk.CTkLabel(sub, text=f"MAC: {iface['mac']}", font=("Consolas", 11), text_color=CLR_TEXT_MUTED).pack(side="right")
+            ctk.CTkLabel(sub, text=f"MAC: {iface['mac']}", font=("Consolas", 10), text_color=CLR_TEXT_MUTED).pack(side="right")
 
     def refresh_network_meta(self):
         def _worker():
             meta = ThermalAndHealthCollector.get_network_gateway_dns()
-            txt = f"GW: {meta.get('gateway', 'N/A')} | DNS: {meta.get('dns', 'N/A')}"
-            try:
-                if not self._closing and self.winfo_exists():
-                    self.after(0, lambda t=txt: self.net_gw_var.set(t))
-            except Exception:
-                pass
+            txt = f" GW: {meta.get('gateway', 'N/A')} | DNS: {meta.get('dns', 'N/A')}"
+            self.safe_after(0, lambda t=txt: self.net_gw_var.set(t))
         threading.Thread(target=_worker, daemon=True).start()
 
     def lookup_public_ip(self):
-        self.net_pub_var.set("Consultando...")
+        self.net_pub_var.set("IP Público: ...")
         def _worker():
             ip = ThermalAndHealthCollector.get_public_ip()
-            try:
-                if not self._closing and self.winfo_exists():
-                    self.after(0, lambda v=ip: self.net_pub_var.set(v))
-            except Exception:
-                pass
+            self.safe_after(0, lambda v=ip: self.net_pub_var.set(f"IP Público: {v}"))
         threading.Thread(target=_worker, daemon=True).start()
 
     def run_tcp_port_test(self):
         host = self.tcp_host_entry.get().strip()
         port_raw = self.tcp_port_entry.get().strip()
         if not host or not port_raw.isdigit() or not (1 <= int(port_raw) <= 65535):
-            self.lbl_tcp_result.configure(text="⚠️ Host/Porta inválidos", text_color=CLR_WARNING)
+            self.lbl_tcp_result.configure(text="Host/Porta inválidos", text_color=CLR_WARNING)
             return
         port = int(port_raw)
-        self.lbl_tcp_result.configure(text="⏳ Testando...", text_color=CLR_TEXT_MUTED)
+        self.lbl_tcp_result.configure(text="Testando...", text_color=CLR_TEXT_MUTED)
 
         def _worker():
             t0 = time.perf_counter()
             try:
                 with socket.create_connection((host, port), timeout=3.0):
                     ms = int((time.perf_counter() - t0) * 1000)
-                    msg, clr = f"🟢 ABERTA ({ms} ms)", CLR_SUCCESS
+                    msg, clr = f"● ABERTA ({ms} ms)", CLR_SUCCESS
             except Exception:
-                msg, clr = "🔴 FECHADA / TIMEOUT", CLR_DANGER
-            try:
-                if not self._closing and self.winfo_exists():
-                    self.after(0, lambda m=msg, c=clr: self.lbl_tcp_result.configure(text=m, text_color=c))
-            except Exception:
-                pass
+                msg, clr = "● FECHADA / TIMEOUT", CLR_DANGER
+            self.safe_after(0, lambda m=msg, c=clr: self.lbl_tcp_result.configure(text=m, text_color=c))
         threading.Thread(target=_worker, daemon=True).start()
 
     def refresh_network_interfaces(self):
@@ -4107,26 +4345,18 @@ class ShorekeeperApp(ctk.CTk):
         def _worker():
             ifaces = AssetCollector.get_filtered_network_interfaces()
             def _apply():
-                if not self._closing and self.winfo_exists():
-                    self.asset_data["net_interfaces"] = ifaces
-                    self.render_network_interfaces()
-                    self.speak("Adaptadores de rede atualizados.")
-            try:
-                self.after(0, _apply)
-            except Exception:
-                pass
+                self.asset_data["net_interfaces"] = ifaces
+                self.render_network_interfaces()
+                self.speak("Adaptadores de rede atualizados.")
+            self.safe_after(0, _apply)
         threading.Thread(target=_worker, daemon=True).start()
 
     def _append_ping_line(self, text):
         def _write():
-            if not self._closing and hasattr(self, "ping_output") and self.ping_output.winfo_exists():
+            if hasattr(self, "ping_output") and self.ping_output.winfo_exists():
                 self.ping_output.insert("end", text)
                 self.ping_output.see("end")
-        try:
-            if not self._closing and self.winfo_exists():
-                self.after(0, _write)
-        except Exception:
-            pass
+        self.safe_after(0, _write)
 
     def start_ping_test(self):
         target = self.ping_entry.get().strip()
@@ -4156,126 +4386,131 @@ class ShorekeeperApp(ctk.CTk):
         threading.Thread(target=_worker, daemon=True).start()
 
     # --------------------------------------------------------------------------
-    # ABA 5: AGENDADOR DE DESLIGAMENTO & GERADOR DE COMANDOS PARA SERVIDORES
+    # ABA 6: ENERGIA & GERADOR DE COMANDOS SHUTDOWN / REBOOT
     # --------------------------------------------------------------------------
     def build_power_scheduler_tab(self):
         scroll = ctk.CTkScrollableFrame(self.tab_power, fg_color="transparent")
-        scroll.pack(fill="both", expand=True, padx=5, pady=5)
+        scroll.pack(fill="both", expand=True, padx=4, pady=4)
 
         head_power = ctk.CTkFrame(scroll, fg_color="transparent")
-        head_power.pack(fill="x", pady=(0, 15))
+        head_power.pack(fill="x", pady=(2, 10))
 
         ctk.CTkLabel(
             head_power,
-            text="GERENCIAMENTO DE ENERGIA & REBOOT DE SERVIDORES",
-            font=ctk.CTkFont(family="Segoe UI", size=20, weight="bold"),
-            text_color=CLR_ACCENT_BLUE
+            text=" ENERGIA & SHUTDOWN DE SERVIDORES",
+            image=IconBank.get("clock", 18, CLR_ACCENT_BLUE),
+            compound="left",
+            font=ctk.CTkFont(family="Segoe UI", size=14, weight="bold"),
+            text_color=CLR_TEXT_PRIMARY
         ).pack(side="left")
 
-        btn_open_win = ctk.CTkButton(
+        ctk.CTkButton(
             head_power,
-            text="📋 Abrir Calculadora em Janela Separada",
+            text=" Calculadora Flutuante",
+            image=IconBank.get("server", 14, CLR_ACCENT_BLUE),
+            compound="left",
             command=self.open_shutdown_calculator,
-            fg_color="#1E2A40",
+            fg_color="#1A2942",
             hover_color=CLR_ACCENT_HOVER,
-            border_color="#304870",
+            border_color="#2A3E60",
             border_width=1,
             height=30,
+            corner_radius=8,
             font=("Segoe UI", 11, "bold")
-        )
-        btn_open_win.pack(side="right")
+        ).pack(side="right")
 
         # Status do Agendamento Atual do Ativo
-        status_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
-        status_card.pack(fill="x", pady=(0, 15))
-
-        ctk.CTkLabel(status_card, text="ESTADO DE AGENDAMENTO DESTE ATIVO LOCAL", font=("Segoe UI", 11, "bold"), text_color=CLR_TEXT_MUTED).pack(anchor="w", padx=15, pady=(12, 4))
-        self.lbl_shutdown_status = ctk.CTkLabel(status_card, text="Nenhum desligamento programado no momento.", font=("Segoe UI", 15, "bold"), text_color=CLR_SUCCESS)
-        self.lbl_shutdown_status.pack(anchor="w", padx=15, pady=(0, 12))
+        status_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=12)
+        status_card.pack(fill="x", pady=(0, 10))
+        st_row = ctk.CTkFrame(status_card, fg_color="transparent")
+        st_row.pack(fill="x", padx=14, pady=12)
+        st_ico = ctk.CTkFrame(st_row, width=38, height=38, corner_radius=10, fg_color="#112923")
+        st_ico.pack(side="left", padx=(0, 12))
+        st_ico.pack_propagate(False)
+        ctk.CTkLabel(st_ico, text="", image=IconBank.get("power", 18, CLR_SUCCESS)).place(relx=0.5, rely=0.5, anchor="center")
+        st_txt = ctk.CTkFrame(st_row, fg_color="transparent")
+        st_txt.pack(side="left", fill="x", expand=True)
+        ctk.CTkLabel(st_txt, text="AGENDAMENTO ATIVO LOCAL", font=("Segoe UI", 9, "bold"), text_color=CLR_TEXT_MUTED).pack(anchor="w")
+        self.lbl_shutdown_status = ctk.CTkLabel(st_txt, text="Nenhum desligamento programado no momento.", font=("Segoe UI", 13, "bold"), text_color=CLR_SUCCESS)
+        self.lbl_shutdown_status.pack(anchor="w")
 
         # CARD PRINCIPAL: GERADOR DE COMANDO DE TEMPO PARA SERVIDORES (CLI)
-        cmd_gen_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_ACCENT_BLUE, border_width=1, corner_radius=8)
-        cmd_gen_card.pack(fill="x", pady=(0, 15))
+        cmd_gen_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color="#264060", border_width=1, corner_radius=12)
+        cmd_gen_card.pack(fill="x", pady=(0, 10))
 
         ctk.CTkLabel(
             cmd_gen_card,
-            text="🖥️ GERADOR DE COMANDOS DE TEMPO PARA SERVIDORES (REINICIALIZAÇÃO / SHUTDOWN)",
-            font=("Segoe UI", 13, "bold"),
+            text=" GERADOR DE COMANDOS SHUTDOWN / REBOOT (CLI)",
+            image=IconBank.get("terminal", 15, CLR_ACCENT_BLUE),
+            compound="left",
+            font=("Segoe UI", 12, "bold"),
             text_color=CLR_ACCENT_BLUE
-        ).pack(anchor="w", padx=15, pady=(12, 4))
-
-        ctk.CTkLabel(
-            cmd_gen_card,
-            text="Calcule a diferença de tempo exata em segundos (/t) para programar janelas de manutenção em servidores e copie a linha de comando pronta para colar no PowerShell, CMD ou SSH.",
-            font=("Segoe UI", 11),
-            text_color=CLR_TEXT_MUTED,
-            wraplength=650,
-            justify="left"
-        ).pack(anchor="w", padx=15, pady=(0, 10))
+        ).pack(anchor="w", padx=14, pady=(12, 8))
 
         # Inputs de Data e Hora
         row_dt = ctk.CTkFrame(cmd_gen_card, fg_color="transparent")
-        row_dt.pack(fill="x", padx=15, pady=(0, 8))
+        row_dt.pack(fill="x", padx=14, pady=(0, 8))
 
-        ctk.CTkLabel(row_dt, text="Data Alvo:", font=("Segoe UI", 11, "bold")).pack(side="left", padx=(0, 4))
-        now = datetime.now()
+        ctk.CTkLabel(row_dt, text="Data:", font=("Segoe UI", 11, "bold"), text_color=CLR_TEXT_MUTED).pack(side="left", padx=(0, 4))
+        default_dt = (datetime.now() + timedelta(hours=1)).replace(minute=0, second=0, microsecond=0)
 
-        self.tab_in_day = ctk.CTkEntry(row_dt, width=44, font=("Consolas", 12))
+        self.tab_in_day = ctk.CTkEntry(row_dt, width=42, font=("Consolas", 12), corner_radius=7, fg_color=CLR_SURFACE, border_color=CLR_CARD_BORDER, border_width=1)
         self.tab_in_day.pack(side="left", padx=2)
-        self.tab_in_day.insert(0, now.strftime("%d"))
+        self.tab_in_day.insert(0, default_dt.strftime("%d"))
 
-        ctk.CTkLabel(row_dt, text="/").pack(side="left")
-        self.tab_in_month = ctk.CTkEntry(row_dt, width=44, font=("Consolas", 12))
+        ctk.CTkLabel(row_dt, text="/", text_color=CLR_TEXT_MUTED).pack(side="left")
+        self.tab_in_month = ctk.CTkEntry(row_dt, width=42, font=("Consolas", 12), corner_radius=7, fg_color=CLR_SURFACE, border_color=CLR_CARD_BORDER, border_width=1)
         self.tab_in_month.pack(side="left", padx=2)
-        self.tab_in_month.insert(0, now.strftime("%m"))
+        self.tab_in_month.insert(0, default_dt.strftime("%m"))
 
-        ctk.CTkLabel(row_dt, text="/").pack(side="left")
-        self.tab_in_year = ctk.CTkEntry(row_dt, width=64, font=("Consolas", 12))
+        ctk.CTkLabel(row_dt, text="/", text_color=CLR_TEXT_MUTED).pack(side="left")
+        self.tab_in_year = ctk.CTkEntry(row_dt, width=60, font=("Consolas", 12), corner_radius=7, fg_color=CLR_SURFACE, border_color=CLR_CARD_BORDER, border_width=1)
         self.tab_in_year.pack(side="left", padx=2)
-        self.tab_in_year.insert(0, now.strftime("%Y"))
+        self.tab_in_year.insert(0, default_dt.strftime("%Y"))
 
-        ctk.CTkLabel(row_dt, text="  Horário:", font=("Segoe UI", 11, "bold")).pack(side="left", padx=(8, 4))
+        ctk.CTkLabel(row_dt, text="  Hora:", font=("Segoe UI", 11, "bold"), text_color=CLR_TEXT_MUTED).pack(side="left", padx=(8, 4))
 
-        self.tab_in_hour = ctk.CTkEntry(row_dt, width=44, font=("Consolas", 12))
+        self.tab_in_hour = ctk.CTkEntry(row_dt, width=42, font=("Consolas", 12), corner_radius=7, fg_color=CLR_SURFACE, border_color=CLR_CARD_BORDER, border_width=1)
         self.tab_in_hour.pack(side="left", padx=2)
-        next_h = (now.hour + 1) % 24
-        self.tab_in_hour.insert(0, f"{next_h:02d}")
+        self.tab_in_hour.insert(0, default_dt.strftime("%H"))
 
-        ctk.CTkLabel(row_dt, text=":").pack(side="left")
-        self.tab_in_min = ctk.CTkEntry(row_dt, width=44, font=("Consolas", 12))
+        ctk.CTkLabel(row_dt, text=":", text_color=CLR_TEXT_MUTED).pack(side="left")
+        self.tab_in_min = ctk.CTkEntry(row_dt, width=42, font=("Consolas", 12), corner_radius=7, fg_color=CLR_SURFACE, border_color=CLR_CARD_BORDER, border_width=1)
         self.tab_in_min.pack(side="left", padx=2)
-        self.tab_in_min.insert(0, "00")
+        self.tab_in_min.insert(0, default_dt.strftime("%M"))
 
         # Botões de atalho de horário
         row_presets = ctk.CTkFrame(cmd_gen_card, fg_color="transparent")
-        row_presets.pack(fill="x", padx=15, pady=(0, 10))
+        row_presets.pack(fill="x", padx=14, pady=(0, 8))
         ctk.CTkLabel(row_presets, text="Atalhos:", font=("Segoe UI", 10), text_color=CLR_TEXT_MUTED).pack(side="left", padx=(0, 6))
 
         p_list = [
             ("Hoje", lambda: self.set_tab_date_preset("today")),
             ("Amanhã", lambda: self.set_tab_date_preset("tomorrow")),
-            ("Madrugada 03:00", lambda: self.set_tab_time_preset(3, 0)),
-            ("+30 min", lambda: self.add_tab_minutes_preset(30)),
-            ("+1 hora", lambda: self.add_tab_minutes_preset(60)),
-            ("+2 horas", lambda: self.add_tab_minutes_preset(120)),
-            ("+4 horas", lambda: self.add_tab_minutes_preset(240)),
+            ("03:00", lambda: self.set_tab_time_preset(3, 0)),
+            ("+30m", lambda: self.add_tab_minutes_preset(30)),
+            ("+1h", lambda: self.add_tab_minutes_preset(60)),
+            ("+2h", lambda: self.add_tab_minutes_preset(120)),
+            ("+4h", lambda: self.add_tab_minutes_preset(240)),
         ]
         for p_name, p_fn in p_list:
-            btn_p = ctk.CTkButton(row_presets, text=p_name, width=64, height=22, fg_color="#182234", hover_color="#243450", font=("Segoe UI", 10), command=p_fn)
-            btn_p.pack(side="left", padx=2)
+            ctk.CTkButton(row_presets, text=p_name, width=54, height=24, corner_radius=6, fg_color="#182234", hover_color="#243450", font=("Segoe UI", 10, "bold"), command=p_fn).pack(side="left", padx=2)
 
         # Opções do Comando (Ação, Forçar, Servidor Remoto, Motivo)
         row_cmd_opts = ctk.CTkFrame(cmd_gen_card, fg_color="transparent")
-        row_cmd_opts.pack(fill="x", padx=15, pady=(0, 8))
+        row_cmd_opts.pack(fill="x", padx=14, pady=(0, 8))
 
-        ctk.CTkLabel(row_cmd_opts, text="Ação:", font=("Segoe UI", 11)).pack(side="left", padx=(0, 5))
         self.tab_opt_action = ctk.CTkSegmentedButton(
             row_cmd_opts,
             values=["Reiniciar (/r)", "Desligar (/s)", "Cancelar (/a)"],
+            fg_color=CLR_SURFACE,
+            unselected_color="#182234",
+            unselected_hover_color="#243450",
             selected_color=CLR_ACCENT_BLUE,
-            selected_hover_color=CLR_ACCENT_HOVER
+            selected_hover_color=CLR_ACCENT_HOVER,
+            text_color="#F1F5F9"
         )
-        self.tab_opt_action.pack(side="left", padx=(0, 15))
+        self.tab_opt_action.pack(side="left", padx=(0, 14))
         self.tab_opt_action.set("Reiniciar (/r)")
         self.tab_opt_action.configure(command=lambda e: self.recalc_tab_command())
 
@@ -4284,65 +4519,72 @@ class ShorekeeperApp(ctk.CTk):
         self.tab_opt_force.select()
 
         row_server = ctk.CTkFrame(cmd_gen_card, fg_color="transparent")
-        row_server.pack(fill="x", padx=15, pady=(0, 10))
+        row_server.pack(fill="x", padx=14, pady=(0, 10))
 
-        ctk.CTkLabel(row_server, text="Servidor Remoto (/m):", font=("Segoe UI", 11)).pack(side="left", padx=(0, 5))
-        self.tab_in_server = ctk.CTkEntry(row_server, placeholder_text="Opcional (ex: SRV-DC01 ou 192.168.0.10)", width=210)
-        self.tab_in_server.pack(side="left", padx=(0, 15))
+        ctk.CTkLabel(row_server, text="Remoto (/m):", font=("Segoe UI", 11), text_color=CLR_TEXT_MUTED).pack(side="left", padx=(0, 5))
+        self.tab_in_server = ctk.CTkEntry(row_server, placeholder_text="Opcional (SRV-DC01 / IP)", width=190, corner_radius=7, fg_color=CLR_SURFACE, border_color=CLR_CARD_BORDER, border_width=1)
+        self.tab_in_server.pack(side="left", padx=(0, 12))
         self.tab_in_server.bind("<KeyRelease>", lambda e: self.recalc_tab_command())
 
-        ctk.CTkLabel(row_server, text="Motivo (/c):", font=("Segoe UI", 11)).pack(side="left", padx=(0, 5))
-        self.tab_in_reason = ctk.CTkEntry(row_server, placeholder_text="Mensagem broadcast...", width=200)
+        ctk.CTkLabel(row_server, text="Motivo (/c):", font=("Segoe UI", 11), text_color=CLR_TEXT_MUTED).pack(side="left", padx=(0, 5))
+        self.tab_in_reason = ctk.CTkEntry(row_server, placeholder_text="Broadcast...", width=180, corner_radius=7, fg_color=CLR_SURFACE, border_color=CLR_CARD_BORDER, border_width=1)
         self.tab_in_reason.pack(side="left", fill="x", expand=True)
         self.tab_in_reason.insert(0, "Janela de Manutencao")
         self.tab_in_reason.bind("<KeyRelease>", lambda e: self.recalc_tab_command())
 
         # Campo do Comando Gerado
         head_out = ctk.CTkFrame(cmd_gen_card, fg_color="transparent")
-        head_out.pack(fill="x", padx=15, pady=(2, 4))
-        ctk.CTkLabel(head_out, text="Linha de Comando Gerada:", font=("Segoe UI", 11, "bold"), text_color=CLR_TEXT_PRIMARY).pack(side="left")
-        self.tab_lbl_diff = ctk.CTkLabel(head_out, text="Calculando...", font=("Segoe UI", 11, "bold"), text_color=CLR_SUCCESS)
+        head_out.pack(fill="x", padx=14, pady=(2, 4))
+        ctk.CTkLabel(head_out, text="Comando Pronto:", font=("Segoe UI", 10, "bold"), text_color=CLR_TEXT_MUTED).pack(side="left")
+        self.tab_lbl_diff = ctk.CTkLabel(head_out, text="Calculando...", font=("Consolas", 11, "bold"), text_color=CLR_SUCCESS)
         self.tab_lbl_diff.pack(side="right")
 
-        self.tab_cmd_output = ctk.CTkEntry(cmd_gen_card, font=("Consolas", 13, "bold"), height=40, text_color="#A5F3FC")
-        self.tab_cmd_output.pack(fill="x", padx=15, pady=(0, 10))
+        self.tab_cmd_output = ctk.CTkEntry(cmd_gen_card, font=("Consolas", 12, "bold"), height=38, text_color="#A5F3FC", corner_radius=8, fg_color="#080B12", border_color="#264060", border_width=1)
+        self.tab_cmd_output.pack(fill="x", padx=14, pady=(0, 10))
 
         # Botões de Ação do Comando Gerado
         row_btns = ctk.CTkFrame(cmd_gen_card, fg_color="transparent")
-        row_btns.pack(fill="x", padx=15, pady=(0, 15))
+        row_btns.pack(fill="x", padx=14, pady=(0, 14))
 
-        btn_copy = ctk.CTkButton(
+        ctk.CTkButton(
             row_btns,
-            text="📋 COPIAR COMANDO",
+            text=" Copiar Comando",
+            image=IconBank.get("copy", 14, "#06101B"),
+            compound="left",
             command=self.copy_tab_command,
             fg_color=CLR_ACCENT_BLUE,
             hover_color=CLR_ACCENT_HOVER,
+            text_color="#06101B",
             height=34,
+            corner_radius=8,
             font=("Segoe UI", 11, "bold")
-        )
-        btn_copy.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        ).pack(side="left", fill="x", expand=True, padx=(0, 6))
 
-        btn_copy_abort = ctk.CTkButton(
+        ctk.CTkButton(
             row_btns,
-            text="❌ Copiar Cancelar (/a)",
+            text=" Cancelar (/a)",
+            image=IconBank.get("x_circle", 14, "#FCA5A5"),
+            compound="left",
             command=self.copy_tab_abort_command,
             fg_color="#3A1C1C",
             hover_color=CLR_DANGER,
             height=34,
+            corner_radius=8,
             font=("Segoe UI", 11)
-        )
-        btn_copy_abort.pack(side="left", padx=(0, 6))
+        ).pack(side="left", padx=(0, 6))
 
-        btn_exec_local = ctk.CTkButton(
+        ctk.CTkButton(
             row_btns,
-            text="🚀 Executar Neste Ativo",
+            text=" Executar Local",
+            image=IconBank.get("rocket", 14, CLR_SUCCESS),
+            compound="left",
             command=self.run_tab_command_locally,
-            fg_color="#183626",
+            fg_color="#163526",
             hover_color=CLR_SUCCESS,
             height=34,
-            font=("Segoe UI", 11)
-        )
-        btn_exec_local.pack(side="right")
+            corner_radius=8,
+            font=("Segoe UI", 11, "bold")
+        ).pack(side="right")
 
         # Binds de recálculo
         for entry in [self.tab_in_day, self.tab_in_month, self.tab_in_year, self.tab_in_hour, self.tab_in_min]:
@@ -4351,21 +4593,45 @@ class ShorekeeperApp(ctk.CTk):
         self.recalc_tab_command()
 
         # Ações Rápidas por Minutos no Ativo Local
-        quick_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=8)
+        quick_card = ctk.CTkFrame(scroll, fg_color=CLR_CARD, border_color=CLR_CARD_BORDER, border_width=1, corner_radius=12)
         quick_card.pack(fill="x", pady=(0, 10))
 
-        ctk.CTkLabel(quick_card, text="⏱ TEMPORIZADORES RÁPIDOS LOCAIS", font=("Segoe UI", 12, "bold"), text_color=CLR_TEXT_MUTED).pack(anchor="w", padx=15, pady=(12, 8))
+        ctk.CTkLabel(
+            quick_card,
+            text=" TEMPORIZADORES RÁPIDOS LOCAIS",
+            image=IconBank.get("zap", 14, CLR_WARNING),
+            compound="left",
+            font=("Segoe UI", 11, "bold"),
+            text_color=CLR_TEXT_MUTED
+        ).pack(anchor="w", padx=14, pady=(12, 8))
 
         q_grid = ctk.CTkFrame(quick_card, fg_color="transparent")
-        q_grid.pack(fill="x", padx=15, pady=(0, 15))
+        q_grid.pack(fill="x", padx=12, pady=(0, 14))
         for col in range(5):
             q_grid.grid_columnconfigure(col, weight=1)
 
-        self.create_action_btn(q_grid, 0, 0, "Em 15 minutos", lambda: self.schedule_shutdown_seconds(15 * 60, "15 minutos"), "#1E2A40")
-        self.create_action_btn(q_grid, 0, 1, "Em 30 minutos", lambda: self.schedule_shutdown_seconds(30 * 60, "30 minutos"), "#1E2A40")
-        self.create_action_btn(q_grid, 0, 2, "Em 1 hora", lambda: self.schedule_shutdown_seconds(60 * 60, "1 hora"), "#1E2A40")
-        self.create_action_btn(q_grid, 0, 3, "Em 2 horas", lambda: self.schedule_shutdown_seconds(120 * 60, "2 horas"), "#1E2A40")
-        self.create_action_btn(q_grid, 0, 4, "❌ Cancelar Agendamento", self.cancel_scheduled_shutdown, "#502020")
+        quick_specs = [
+            (0, "15 min", "clock", "#1A2942", CLR_ACCENT_BLUE, lambda: self.schedule_shutdown_seconds(15 * 60, "15 minutos")),
+            (1, "30 min", "clock", "#1A2942", CLR_ACCENT_BLUE, lambda: self.schedule_shutdown_seconds(30 * 60, "30 minutos")),
+            (2, "1 hora", "clock", "#1A2942", CLR_ACCENT_BLUE, lambda: self.schedule_shutdown_seconds(60 * 60, "1 hora")),
+            (3, "2 horas", "clock", "#1A2942", CLR_ACCENT_BLUE, lambda: self.schedule_shutdown_seconds(120 * 60, "2 horas")),
+            (4, "Cancelar", "x_circle", "#3A1C1C", "#FCA5A5", self.cancel_scheduled_shutdown),
+        ]
+        for col, lbl, ico_n, bg, iclr, fn in quick_specs:
+            ctk.CTkButton(
+                q_grid,
+                text=f" {lbl}",
+                image=IconBank.get(ico_n, 14, iclr),
+                compound="left",
+                command=fn,
+                fg_color=bg,
+                hover_color=(CLR_DANGER if col == 4 else CLR_ACCENT_HOVER),
+                border_color=CLR_CARD_BORDER,
+                border_width=1,
+                height=34,
+                corner_radius=8,
+                font=("Segoe UI", 11, "bold")
+            ).grid(row=0, column=col, sticky="ew", padx=4)
 
     def open_shutdown_calculator(self):
         self.speak("Abrindo Gerador de Comandos Shutdown / Reboot para Servidores...")
@@ -4469,7 +4735,7 @@ class ShorekeeperApp(ctk.CTk):
         self.speak("O agendamento de energia foi cancelado. Operação nominal mantida.")
 
     # --------------------------------------------------------------------------
-    # TELEMETRIA EM TEMPO REAL & REAÇÕES DA SHOREKEEPER
+    # TELEMETRIA EM TEMPO REAL (RADIAL GAUGES, SPARKLINES & HEADER PILLS)
     # --------------------------------------------------------------------------
     def update_telemetry_loop(self):
         if self._closing or not self.winfo_exists():
@@ -4477,42 +4743,65 @@ class ShorekeeperApp(ctk.CTk):
         try:
             # 1. CPU
             cpu = psutil.cpu_percent(interval=None)
-            self.card_cpu_var.set(cpu / 100)
-            self.card_cpu_text.set(f"{cpu:.1f}%")
+            cpu_clr = CLR_DANGER if cpu >= 85 else (CLR_WARNING if cpu >= 65 else CLR_ACCENT_BLUE)
+            if hasattr(self, "gauge_cpu"):
+                cpu_short = (self.asset_data.get("cpu_name") or "CPU")[:26]
+                self.gauge_cpu.set_value(cpu / 100.0, f"{cpu:.0f}%", cpu_short, color=cpu_clr, badge=f"{self.asset_data.get('cpu_cores_log', 1)}T")
+            if hasattr(self, "spark_cpu"):
+                self.spark_cpu.push(cpu, f"{cpu:.1f}%")
+            if hasattr(self, "hdr_cpu_var"):
+                self.hdr_cpu_var.set(f"{cpu:.0f}%")
 
             # 2. RAM
             mem = psutil.virtual_memory()
-            self.card_ram_var.set(mem.percent / 100)
-            self.card_ram_text.set(f"{mem.percent:.1f}%")
-            self.card_ram_sub.set(f"{format_bytes(mem.used)} / {format_bytes(mem.total)}")
+            ram_clr = CLR_DANGER if mem.percent >= 88 else (CLR_WARNING if mem.percent >= 72 else CLR_VIOLET)
+            if hasattr(self, "gauge_ram"):
+                self.gauge_ram.set_value(mem.percent / 100.0, f"{mem.percent:.0f}%", f"{format_bytes(mem.used)} / {format_bytes(mem.total)}", color=ram_clr, badge="RAM")
+            if hasattr(self, "spark_ram"):
+                self.spark_ram.push(mem.percent, f"{mem.percent:.1f}%")
+            if hasattr(self, "hdr_ram_var"):
+                self.hdr_ram_var.set(f"{mem.percent:.0f}%")
 
-            # 3. Bateria
+            # 3. Bateria / Energia (Desktop mostra GPU no gauge em tempo real se disponível)
             batt = psutil.sensors_battery()
-            if batt:
-                self.card_batt_var.set(batt.percent / 100)
-                plugged_str = "Conectado à Tomada (AC)" if batt.power_plugged else "Na Bateria"
-                self.card_batt_text.set(f"{batt.percent}%")
-                self.card_batt_sub.set(plugged_str)
-            else:
-                self.card_batt_var.set(1.0)
-                self.card_batt_text.set("AC Estável")
-                self.card_batt_sub.set("Desktop / Sem Bateria")
+            gpu_t = getattr(self, "last_gpu_telemetry", None)
+            if batt and hasattr(self, "gauge_power"):
+                b_clr = CLR_DANGER if (not batt.power_plugged and batt.percent < 20) else (CLR_SUCCESS if batt.power_plugged else CLR_ACCENT_BLUE)
+                plugged_str = "Tomada (AC)" if batt.power_plugged else "Na Bateria"
+                self.gauge_power.set_value(batt.percent / 100.0, f"{batt.percent}%", plugged_str, color=b_clr, badge="BATT")
+            elif gpu_t and gpu_t.get("temp_c") is not None and hasattr(self, "gauge_power"):
+                gt = gpu_t["temp_c"]
+                g_clr = CLR_DANGER if gt >= 82 else (CLR_WARNING if gt >= 70 else CLR_SUCCESS)
+                g_sub = f"Fan {gpu_t.get('fan_pct', '--')}% • {gpu_t.get('power_w', '--')} W"
+                self.gauge_power.set_value(min(1.0, gt / 95.0), f"{gt:.0f}°C", g_sub, color=g_clr, badge="GPU")
+                if hasattr(self, "hdr_gpu_var"):
+                    self.hdr_gpu_var.set(f"{gt:.0f} °C")
+            elif not getattr(self, "last_thermal_data", None) and hasattr(self, "gauge_power"):
+                self.gauge_power.set_value(1.0, "AC", "Desktop • Estável", color=CLR_SUCCESS, badge="AC")
 
             # 4. Uptime
             boot = psutil.boot_time()
             uptime_delta = datetime.now() - datetime.fromtimestamp(boot)
             uptime_str = str(uptime_delta).split('.')[0]
-            self.lbl_uptime_banner.configure(text=f"Uptime do Ativo: {uptime_str}")
+            self.lbl_uptime_banner.configure(text=f" {uptime_str}")
 
-            # 4.5. Tráfego de Rede ao Vivo (Download / Upload)
+            # 4.5. Tráfego de Rede ao Vivo (Download / Upload + Sparklines)
             now_t = time.time()
             cur_net = psutil.net_io_counters()
             dt = max(0.2, now_t - self.last_time)
-            if cur_net and self.last_net_io and hasattr(self, "net_dl_var"):
+            if cur_net and self.last_net_io:
                 dl_bps = max(0, (cur_net.bytes_recv - self.last_net_io.bytes_recv) / dt)
                 ul_bps = max(0, (cur_net.bytes_sent - self.last_net_io.bytes_sent) / dt)
-                self.net_dl_var.set(f"{format_bytes(dl_bps)}/s")
-                self.net_ul_var.set(f"{format_bytes(ul_bps)}/s")
+                dl_str = f"{format_bytes(dl_bps)}/s"
+                ul_str = f"{format_bytes(ul_bps)}/s"
+                if hasattr(self, "net_dl_var"):
+                    self.net_dl_var.set(dl_str)
+                    self.net_ul_var.set(ul_str)
+                if hasattr(self, "hdr_net_var"):
+                    self.hdr_net_var.set(dl_str)
+                if hasattr(self, "spark_dl"):
+                    self.spark_dl.push(dl_bps / 1024.0, dl_str)
+                    self.spark_ul.push(ul_bps / 1024.0, ul_str)
             self.last_net_io = cur_net
             self.last_time = now_t
 
@@ -4533,16 +4822,36 @@ class ShorekeeperApp(ctk.CTk):
 
             # 6. Monitor de Alerta Proativo Shorekeeper
             if cpu > 90:
-                self.status_badge.configure(text="ALERTA // CPU ALTA", text_color=CLR_DANGER)
+                self.status_badge.configure(text="● ALERTA CPU", text_color=CLR_DANGER)
             elif mem.percent > 90:
-                self.status_badge.configure(text="ALERTA // RAM ALTA", text_color=CLR_WARNING)
+                self.status_badge.configure(text="● ALERTA RAM", text_color=CLR_WARNING)
             else:
-                self.status_badge.configure(text="ONLINE // ESTÁVEL", text_color=CLR_SUCCESS)
+                self.status_badge.configure(text="● ONLINE", text_color=CLR_SUCCESS)
 
         except Exception:
             pass
 
         self.after(1000, self.update_telemetry_loop)
+
+    def poll_gpu_telemetry_loop(self):
+        """Atualiza temperatura/fan/potência da GPU em background a cada 5s (pausa quando minimizado)."""
+        if self._closing:
+            return
+        def _worker():
+            try:
+                gpu = ThermalAndHealthCollector.get_gpu_telemetry()
+                if gpu and gpu.get("temp_c") is not None:
+                    self.last_gpu_telemetry = gpu
+            except Exception:
+                pass
+            self.safe_after(5000, self.poll_gpu_telemetry_loop)
+        try:
+            if self.state() == "iconic":
+                self.safe_after(5000, self.poll_gpu_telemetry_loop)
+                return
+        except Exception:
+            pass
+        threading.Thread(target=_worker, daemon=True).start()
 
     # --------------------------------------------------------------------------
     # DIAGNÓSTICO RÁPIDO & EXPORTAÇÃO DE RELATÓRIO
@@ -4573,11 +4882,7 @@ class ShorekeeperApp(ctk.CTk):
                 lines.append("• 🔋 Atenção: Bateria crítica!")
 
             msg = "\n".join(lines)
-            try:
-                if not self._closing and self.winfo_exists():
-                    self.after(0, lambda m=msg: self.speak(m))
-            except Exception:
-                pass
+            self.safe_after(0, lambda m=msg: self.speak(m))
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -4652,10 +4957,7 @@ class ShorekeeperApp(ctk.CTk):
                                 except Exception:
                                     pass
 
-                    try:
-                        self.after(0, _on_pdf_done)
-                    except Exception:
-                        pass
+                    self.safe_after(0, _on_pdf_done)
 
                 threading.Thread(target=_pdf_worker, daemon=True).start()
 
@@ -4679,13 +4981,9 @@ class ShorekeeperApp(ctk.CTk):
             if tag and tag != "Consultando via Admin...":
                 self.asset_data["serial_number"] = tag
                 def _update():
-                    if not self._closing and hasattr(self, 'lbl_tag_display') and self.lbl_tag_display.winfo_exists():
+                    if hasattr(self, 'lbl_tag_display') and self.lbl_tag_display.winfo_exists():
                         self.lbl_tag_display.configure(text=tag)
-                try:
-                    if not self._closing and self.winfo_exists():
-                        self.after(0, _update)
-                except Exception:
-                    pass
+                self.safe_after(0, _update)
         threading.Thread(target=_worker, daemon=True).start()
 
 
